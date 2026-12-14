@@ -2,16 +2,13 @@
 
 <p align="center"><img src="https://raw.githubusercontent.com/mmmax4/openFPGA-Konami-PreGX/v0.5.0/docs/images/banner.png" alt="Konami pre-GX: Gaiapolis, Mystic Warriors, Violent Storm, Metamorphic Force and Martial Champion"></p>
 
-<p align="center"><a href="https://github.com/mmmax4"><img src="docs/images/creator-icon-preview.png" width="36" height="36" alt="mmmax4 author logo" /> <strong>mmmax4</strong></a></p>
-
 A multi-game Konami arcade core for **Analogue Pocket**, based on
 [plasticbugs / Scott's Gaiapolis core](https://github.com/plasticbugs/analogue-pocket-gaiapolis).
 
 **Release [0.5.0](https://github.com/mmmax4/openFPGA-Konami-PreGX/releases/tag/v0.5.0)** adds
 **Martial Champion (ver EAB)**, tested on Analogue Pocket. It includes fixes for
 line-scroll, screen framing, sprite priority, and transparency effects such as
-Continue, Jin's lanterns and Rachel's Shadow Attack. A band can still be missing
-from Rachel's trail in the Egypt stage.
+Continue, Jin's lanterns and Rachel's Shadow Attack.
 
 ## Title screens
 
@@ -50,7 +47,7 @@ ROM builders, source and development documents stay in the repository and the
 separate **mmmax4.pregx-v0.5.0-source.zip** download. See
 [original ROM setup](docs/ROM_SETUP.md); no ROM, factory EEPROM or save is supplied.
 
-## Features and validation
+## Core features
 
 The shared menu provides game selection, independent per-game EEPROM settings,
 Test/Service assignments, actual board DIP switches and display options.
@@ -59,11 +56,20 @@ vertical presentation. Mystic Warriors' scene-specific name workaround remains
 enabled; [explanation and before/after captures](docs/INTRO_WORKAROUND.md).
 No game program, graphics, ROM or EEPROM is patched.
 
-Martial Champion and Mystic Warriors were checked on the current bitstream.
-The [validation notes](docs/VALIDATION.md) cover the observed video effects,
-the remaining Egypt trail issue and the earlier Pocket checks of the other games.
+## Martial Champion compared with MAME
 
-Analogizer CRT/SNAC and high-score persistence remain separately unqualified.
+In the MAME capture, Rachel's Shadow Attack draws a solid blue trail. On
+Pocket, the stage remains visible through the trail. The Continue number also
+blends with the fighter and the light beam, and the light in Jin's lanterns
+pulses. The release also corrects the screen framing and
+the alignment of individual scrolling background lines.
+
+| MAME 0.289 development build | Analogue Pocket 0.5.0 |
+| --- | --- |
+| ![Solid blue Shadow Attack trail in MAME](docs/images/martial-mame-comparison/mame-shadow-attack.png) | ![Shadow Attack trail with scenery visible through it on Pocket](docs/images/martial-mame-comparison/pocket-shadow-attack.png) |
+
+The captures show the same move on the same stage at different points in play.
+[More comparisons and capture details](docs/MARTIAL_CHAMPION_VIDEO.md).
 
 ## In-game screenshots
 
@@ -72,7 +78,7 @@ pixels and orientation. Additional validation captures are in the
 [0.5 gallery](docs/POCKET_0.5.md), [0.4 gallery](docs/POCKET_0.4.md) and [0.3 gallery](docs/POCKET_0.3.md).
 
 <p align="center">
-<img src="docs/images/pocket-0.5/martial-champion-lanterns.png" width="384" alt="Martial Champion combat with Jin’s lanterns on Pocket">
+<img src="docs/images/pocket-0.5/martial-champion-jin.png" width="384" alt="Martial Champion combat against Jin on Pocket">
 <img src="docs/images/pocket-0.4/metamorphic-force-ruins.png" width="288" alt="Metamorphic Force in-game combat on Pocket">
 <img src="docs/images/mystic-warriors-gameplay.png" width="288" alt="Mystic Warriors in-game combat on Pocket">
 <img src="docs/images/pocket-0.3/violent-storm-stage2.png" width="384" alt="Violent Storm second-stage in-game action on Pocket">

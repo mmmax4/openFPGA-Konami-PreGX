@@ -1,0 +1,50 @@
+{
+  "game": "Martial Champion (ver EAB)",
+  "images": [
+    {
+      "file": "mame-shadow-attack.png",
+      "platform": "MAME 0.289 development build, 4e1ced5",
+      "frame": "3236",
+      "original_sha256": "267f64e41c25247c350b633e6c0390ef608c20d7fb5b2dc4e03517296ef39af4",
+      "export_sha256": "267f64e41c25247c350b633e6c0390ef608c20d7fb5b2dc4e03517296ef39af4",
+      "size": [
+        384,
+        224
+      ]
+    },
+    {
+      "file": "pocket-shadow-attack.png",
+      "platform": "Analogue Pocket, 0.5.0-m5p07 bitstream",
+      "frame": null,
+      "original_sha256": "f36e1f1c2c3f8216c89ea4396c843e82b5efeeee787f023d496c16160e3e0b6a",
+      "export_sha256": "69974f5585cd0b4ee37010468501ad3374f519575c60b404b561d53a141d6752",
+      "size": [
+        384,
+        224
+      ]
+    },
+    {
+      "file": "mame-continue.png",
+      "platform": "MAME 0.289 development build, 4e1ced5",
+      "frame": "9600",
+      "original_sha256": "3c4fb889caf7c2400c980b88ea9de27d1df5e0e5e03009025246013e5341e5f5",
+      "export_sha256": "3c4fb889caf7c2400c980b88ea9de27d1df5e0e5e03009025246013e5341e5f5",
+      "size": [
+        384,
+        224
+      ]
+    },
+    {
+      "file": "pocket-continue.png",
+      "platform": "Analogue Pocket, earlier 0.5.0-m5p05 candidate",
+      "frame": null,
+      "original_sha256": "55a2c049cbfaa2694d89a383a25e3213b8e36179756eb857f18bd3a8a0ec4f91",
+      "export_sha256": "6c34db3a98a83213fac5f6caa82ab02c3e3bb4169a2d31b71bcc145595b3d04e",
+      "size": [
+        384,
+        224
+      ]
+    }
+  ],
+  "export": "Lossless PNG repacking with original image dimensions and pixel scanlines."
+}
