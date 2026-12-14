@@ -49,7 +49,7 @@ set_output_delay -min -clock dram_clk -1.0 $SDRAM_OUT
 set_multicycle_path -setup 2 -from [get_clocks {dram_clk}] -to [get_registers {*|sdram_ctrl:*|dq_in[*]}]
 # last changes only at a grant, with the next grant after the service states.
 # any_req_q and all ordinary per-clock registers keep their single-cycle check.
-set SD_GRANT [get_registers {*|sdram_ctrl:*|cur[*] *|sdram_ctrl:*|last[*]}]
+set SD_GRANT [get_registers {*|sdram_ctrl:*|cur[*] *|sdram_ctrl:*|cur_onehot[*] *|sdram_ctrl:*|last[*]}]
 set_multicycle_path -setup 3 -from [get_registers {*|sdram_ctrl:*|last[*]}] -to $SD_GRANT
 set_multicycle_path -hold  2 -from [get_registers {*|sdram_ctrl:*|last[*]}] -to $SD_GRANT
 
@@ -111,3 +111,34 @@ set_multicycle_path -hold  2 -from [get_keepers {*|TG68KdotC_Kernel:*|*}] -to [g
 set TV80_GATED [get_registers {core_top:ic|gaia_core:ga|gaia_sound:u_snd|tv80s_cen:u_cpu|tv80_core:i_tv80_core|*}]
 set_multicycle_path -setup 2 -from $TV80_GATED -to $TV80_GATED
 set_multicycle_path -hold  1 -from $TV80_GATED -to $TV80_GATED
+
+# The wrapper's eight data FFs use this SAME cen, including their enable
+# decoded from the core's T-state/microcode. Only core-held launches to these
+# held captures get two cycles. Live di/wait/IRQ/CEN paths remain one cycle.
+# Source/CEN proof and fit01's nine actual bits/copy names are archived in
+# private/m5-fit01-independent/TV80_DI_REG_REVIEW.md and m5-fit02-repair/.
+set TV80_DI_REG [get_registers {core_top:ic|gaia_core:ga|gaia_sound:u_snd|tv80s_cen:u_cpu|di_reg*}]
+if {[get_collection_size $TV80_DI_REG] == 0} { error "TV80 di_reg target collection is empty" }
+foreach_in_collection r $TV80_DI_REG {
+    set n [get_register_info -name $r]
+    if {![regexp {^core_top:ic\|gaia_core:ga\|gaia_sound:u_snd\|tv80s_cen:u_cpu\|di_reg\[[0-7]\](~DUPLICATE[0-9]*)?$} $n]} {
+        error "Unexpected TV80 di_reg target: $n"
+    }
+}
+set_multicycle_path -setup 2 -from $TV80_GATED -to $TV80_DI_REG
+set_multicycle_path -hold  1 -from $TV80_GATED -to $TV80_DI_REG
+
+# The wrapper's four scalar bus-strobe FFs share that exact else-if(cen)
+# guard too. Fit02 exposed IR->iorq_n at only0.004ns. These are held CPU
+# captures, not peripheral inputs or per-clock strobe-delay registers.
+# Source/CEN proof: private/m5-fit02-independent/TV80_HELD_STROBES_REVIEW.md.
+set TV80_STROBES [get_registers {core_top:ic|gaia_core:ga|gaia_sound:u_snd|tv80s_cen:u_cpu|iorq_n* core_top:ic|gaia_core:ga|gaia_sound:u_snd|tv80s_cen:u_cpu|mreq_n* core_top:ic|gaia_core:ga|gaia_sound:u_snd|tv80s_cen:u_cpu|rd_n* core_top:ic|gaia_core:ga|gaia_sound:u_snd|tv80s_cen:u_cpu|wr_n*}]
+if {[get_collection_size $TV80_STROBES] == 0} { error "TV80 strobe target collection is empty" }
+foreach_in_collection r $TV80_STROBES {
+    set n [get_register_info -name $r]
+    if {![regexp {^core_top:ic\|gaia_core:ga\|gaia_sound:u_snd\|tv80s_cen:u_cpu\|(iorq_n|mreq_n|rd_n|wr_n)(~DUPLICATE[0-9]*)?$} $n]} {
+        error "Unexpected TV80 strobe target: $n"
+    }
+}
+set_multicycle_path -setup 2 -from $TV80_GATED -to $TV80_STROBES
+set_multicycle_path -hold  1 -from $TV80_GATED -to $TV80_STROBES

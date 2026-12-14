@@ -5,7 +5,7 @@
 `default_nettype none
 module pregx_mystic_compositor (
     input logic clk, reset, line_start,
-    input logic violent,metam,
+    input logic violent,metam,martial,
     input logic[10:0]road_pen,input logic road_opaque,road_ready,
     input logic [1:0] last_mix,
     input logic [7:0] k55regs[48],
@@ -37,10 +37,15 @@ module pregx_mystic_compositor (
 );
     typedef enum logic [2:0] {IDLE,CLEAR,OBJECTS,TILE_PRIME,TILE_RUN,DRAIN,SELECT_WAIT,MASK_WAIT} state_t;
     state_t state;
+    // Static board width settles while reset is held. Keep profile decode
+    // off the tile lookahead -> road line-address carry chain.
+    (* preserve, dont_merge *) logic wide_tiles;
+    always_ff @(posedge clk) wide_tiles <= violent || martial;
     logic [4:0] done_tiles, enables;
     logic sprite_enable;
     logic [7:0] priorities[5], shadow_on, mix, mix_on;
     logic [9:0] levels[4];
+    logic [9:0] object_levels[4];
     logic [7:0] tile_brightness[4], object_brightness;
     function automatic [7:0] brightness_factor(input logic [1:0] selector);
         case(selector)
@@ -100,9 +105,28 @@ module pregx_mystic_compositor (
             end
         end
     end
-    wire paint_before = have_tile &&
-        (!sprite_busy || (order_valid && (order_deferred || next_priority>order_priority)));
+    // Compare both priorities before the late header-ready qualifier. This
+    // is the same ordering predicate, with a one-bit selection instead of
+    // an eight-bit priority mux on the pixel/RAM address readiness path.
+    (* keep *) wire header_before=order_deferred || next_priority>order_priority;
+    (* keep *) wire early_before=early_deferred || next_priority>early_priority;
+    wire paint_before = have_tile && (!sprite_busy ||
+        (order_valid && header_before) ||
+        (martial && early_order_live && !order_valid && early_before));
     logic rgb_busy, rgb_ready, sprite_rgb_ready, tile_stream_ready;
+    logic finish_pending;
+    logic early_prime_done, early_order_live, early_deferred;
+    logic [7:0] early_priority;
+    wire rgb_finish=martial && finish_pending && state==OBJECTS && !sprite_busy && !have_tile && !rgb_busy;
+    wire rgb_foreground=state==TILE_RUN ? (tile_mix!=2'd0) : (!fragment_shadow && fragment_level!=10'd255);
+    wire [1:0] rgb_mix=state==TILE_RUN ? tile_mix : fragment_table;
+    wire [2:0] rgb_source=state==TILE_RUN ? layer : 3'd4;
+    wire [7:0] source_brightness[5];
+    assign source_brightness[0]=tile_brightness[0];
+    assign source_brightness[1]=tile_brightness[1];
+    assign source_brightness[2]=tile_brightness[2];
+    assign source_brightness[3]=tile_brightness[3];
+    assign source_brightness[4]=object_brightness;
     logic rgb_valid;
     logic [8:0] rgb_x;
     logic [10:0] rgb_pen;
@@ -119,14 +143,49 @@ module pregx_mystic_compositor (
     wire [1:0] vio_internal = 2'(mix >> {layer[1:0],1'b0}) & selected_mix_mask;
     wire [1:0] vio_external = last_mix & ~mix_mask;
     logic [9:0] vi;
-    wire [9:0] ve=levels[vio_external];
     // Preserve MAME's declared tile additive approximation separately from
     // the existing Mystic RGB arithmetic. Category is a boolean in Violent.
     wire [7:0] vi8 = vi[8] ? (vi[7:0]!=8'd255 ? vi[7:0] : 8'd0) : vi[7:0];
-    wire [7:0] ve8 = ve[7:0];
-    wire [9:0] tile_level=(violent || metam) ? {2'd0,((violent && tile_category[layer[1:0]]!=2'd0 && ve8!=8'hff) ? ve8 : vi8)} : levels[tile_mix];
-    wire tile_accept = layer==3'd4 ? road_opaque : tile_opaque[layer[1:0]] &&
-                      !(!tile_level[8] && tile_level[7:0]==8'd0);
+    // M5 tile category selects K38's reference ordinary interpolation. The
+    // real continue glyph is category1 in layer0; forcing layer1 misses it.
+    // Frozen jlrh arithmetic is used for all four routed tile categories,
+    // including layer0 whose mix signal is absent in that reference wrapper.
+    function automatic logic [9:0] martial_tile_alpha(input logic [7:0] control);
+        logic [4:0] inverse_level;
+        logic [7:0] weight;
+        inverse_level=5'd31-control[4:0];
+        weight={inverse_level,inverse_level[4:2]};
+        if(control[5] && weight!=8'd0) weight=~weight;
+        return {2'd0,weight};
+    endfunction
+    // The shared chip command selects the foreground weight and arithmetic
+    // mode. Keep object commands separate from the qualified tile policy.
+    function automatic logic [9:0] martial_object_alpha(input logic [7:0] control);
+        logic [4:0] weight;
+        weight=control[5] ? control[4:0] : 5'd31-control[4:0];
+        return {k38regs[15][1],control[5],weight,weight[4:2]};
+    endfunction
+    // Decode visibility and external fallback before selecting the payload.
+    (* keep *) wire [3:0] level_visible, level_low_nonzero, level_low_not_ff;
+    genvar paint_l;
+    generate for(paint_l=0;paint_l<4;paint_l=paint_l+1) begin: paint_predicates
+        assign level_visible[paint_l]=levels[paint_l][8] || (|levels[paint_l][7:0]);
+        assign level_low_nonzero[paint_l]=|levels[paint_l][7:0];
+        assign level_low_not_ff[paint_l]=levels[paint_l][7:0]!=8'hff;
+    end endgenerate
+    wire use_ordinary_level = martial || !(violent || metam);
+    wire use_external_level = tile_category[layer[1:0]]!=2'd0 && level_low_not_ff[vio_external];
+    // The ordinary and external lookups are mutually exclusive. Share their
+    // weight mux while keeping the live external command on the current cycle.
+    (* keep *) wire [1:0] tile_level_index = use_ordinary_level ? tile_mix : vio_external;
+    wire [9:0] selected_tile_level = levels[tile_level_index];
+    wire [9:0] tile_level = {selected_tile_level[9:8] & {2{use_ordinary_level}},
+        (use_ordinary_level || (violent && use_external_level)) ? selected_tile_level[7:0] : vi8};
+    wire vi_visible=(|vi[7:0]) && (!vi[8] || vi[7:0]!=8'hff);
+    wire tile_visible=martial ? level_visible[tile_mix] :
+        violent ? (use_external_level ? level_low_nonzero[vio_external] : vi_visible) :
+        metam ? vi_visible : level_visible[tile_mix];
+    wire tile_accept = layer==3'd4 ? road_opaque : tile_opaque[layer[1:0]] && (tile_visible || (martial && tile_mix!=2'd0));
     // Keep the synchronous tile RAM address independent of its returned
     // opaque/category data. Tile runs start with an empty RGB pipeline and
     // visit each x once, so even transparent pixels can obey ready directly.
@@ -144,8 +203,8 @@ module pregx_mystic_compositor (
         // Reading the next x on the current accepted edge maintains a one-
         // fragment/clock stream through the real registered tile line RAM.
         tile_x=x;
-        if(state==TILE_RUN && advance_tile && x<(violent ? 9'd383 : 9'd287)) tile_x=x+9'd1;
-        rgb_valid=fragment_valid && sprite_enable && state==OBJECTS;
+        if(state==TILE_RUN && advance_tile && x<(wide_tiles ? 9'd383 : 9'd287)) tile_x=x+9'd1;
+        rgb_valid=fragment_valid && sprite_enable && state==OBJECTS && (!martial || !paint_before);
         rgb_x=fragment_x;rgb_pen=fragment_pen[10:0];rgb_level=fragment_level;
         rgb_brightness=metam ? current_brightness : object_brightness;
         rgb_tile=1'b0;rgb_top=fragment_pri;rgb_shadow=fragment_shadow;
@@ -159,14 +218,25 @@ module pregx_mystic_compositor (
             rgb_shadow=1'b0;rgb_table=2'd0;rgb_condition=2'd3;
             rgb_z=8'd0;rgb_pri=priorities[layer];
         end
-        order_ready=state==OBJECTS && !paint_before && !rgb_busy;
-        fragment_ready=state==OBJECTS && (!sprite_enable || sprite_rgb_ready);
-        busy=state!=IDLE;
+        // Ready is consumed only with order_valid. In that domain the early
+        // !order_valid term of paint_before is false. Keep valid out of its
+        // own ready feedback; paint/fragment scheduling remains unchanged.
+        order_ready=(martial && state==CLEAR && !early_prime_done) ||
+                    (state==OBJECTS && !rgb_busy &&
+                     (!have_tile || (sprite_busy && !header_before)));
+        fragment_ready=state==OBJECTS && (!martial || !paint_before) && (!sprite_enable || sprite_rgb_ready);
+        // Martial's final RAMwrite has already retired when rgb_busy
+        // falls. Expose true quiescence without an extra FSM idle bubble.
+        busy=state!=IDLE && !(martial && state==OBJECTS && !sprite_busy &&
+                             !have_tile && !rgb_busy && !finish_pending);
     end
     logic [8:0] shadow_delta[9];
     always_comb for(int c=0;c<9;c++) shadow_delta[c]=k38regs[c+2][8:0];
     pregx_rgb_line accumulator(
-        .clk(clk),.reset(reset),.violent(violent),.line_start(line_start),
+        .clk(clk),.reset(reset),.violent(violent || martial),.line_start(line_start),
+        .martial(martial),.finish(rgb_finish),.fragment_foreground(rgb_foreground),
+        .fragment_mix(rgb_mix),.fragment_source(rgb_source),
+        .mix_levels(levels),.object_levels(object_levels),.source_brightness(source_brightness),
         .backdrop({k38regs[0][7:0],k38regs[1]}),.shadow_delta(shadow_delta),.noclip(k38regs[15][5]),
         .busy(rgb_busy),.fragment_valid(rgb_valid),.fragment_ready(rgb_ready),
         .stream_ready(tile_stream_ready),
@@ -179,20 +249,34 @@ module pregx_mystic_compositor (
         .palette_addr(palette_addr),.palette_q(palette_q),.scan_x(scan_x),.scan_rgb(rgb)
     );
     always_ff @(posedge clk) begin
-        if(reset) begin state<=IDLE;done_tiles<='0;x<='0;layer<='0;end
+        if(reset) begin state<=IDLE;done_tiles<='0;x<='0;layer<='0;finish_pending<=1'b0;early_prime_done<=1'b0;early_order_live<=1'b0;early_priority<='0;early_deferred<=1'b0;end
         else if(line_start) begin
-            state<=CLEAR;done_tiles<='0;x<='0;
+            state<=CLEAR;done_tiles<='0;x<='0;finish_pending<=martial;early_prime_done<=1'b0;early_order_live<=1'b0;
             enables<={metam && k55regs[45][5] && !road_hide,k55regs[45][3:0]} & {5{k38regs[15][0]}};
             sprite_enable<=k55regs[45][4] && k38regs[15][0];
             priorities[0]<=k55regs[7];priorities[1]<=k55regs[10];
             priorities[2]<=k55regs[13];priorities[3]<=k55regs[14];priorities[4]<=k55regs[16];
             seed_enables<=k55regs[45][3:0];
             shadow_on<=k55regs[40];mix<=k55regs[33];mix_on<=k55regs[34];
-            levels[0]<=10'd255;levels[1]<=alpha1;levels[2]<=alpha2;levels[3]<=alpha3;
+            levels[0]<=10'd255;
+            object_levels[0]<=10'd255;
+            object_levels[1]<=martial_object_alpha(k38regs[13][7:0]);
+            object_levels[2]<=martial_object_alpha(k38regs[14][15:8]);
+            object_levels[3]<=martial_object_alpha(k38regs[14][7:0]);
+            levels[1]<=martial ? martial_tile_alpha(k38regs[13][7:0]) : alpha1;
+            levels[2]<=martial ? martial_tile_alpha(k38regs[14][15:8]) : alpha2;
+            levels[3]<=martial ? martial_tile_alpha(k38regs[14][7:0]) : alpha3;
             for(int l=0;l<4;l++)
                 tile_brightness[l]<=brightness_factor(k55regs[42][2*l+:2]);
             object_brightness<=brightness_factor(k55regs[44][0] ? k55regs[43][1:0] : 2'd0);
-        end else case(state)
+        end else begin
+            if(rgb_finish)finish_pending<=1'b0;
+            if(martial && state==CLEAR && !early_prime_done && order_valid)begin
+                early_prime_done<=1'b1;early_order_live<=1'b1;
+                early_priority<=order_priority;early_deferred<=order_deferred;
+            end
+            if(state==OBJECTS && order_valid)early_order_live<=1'b0;
+            case(state)
             // Tile bank swaps after line_start. Sample the completed scan-bank
             // summary after RGB clear, then settle both selector registers.
             CLEAR: begin
@@ -217,7 +301,7 @@ module pregx_mystic_compositor (
             end
             OBJECTS: begin
                 if(paint_before && !rgb_busy && (next_tile!=3'd4 || road_ready)) begin layer<=next_tile;x<='0;state<=TILE_PRIME;end
-                else if(!sprite_busy && !have_tile && !rgb_busy) state<=IDLE;
+                else if(!sprite_busy && !have_tile && !rgb_busy && !finish_pending) state<=IDLE;
             end
             TILE_PRIME: begin
                 state<=TILE_RUN;
@@ -226,7 +310,7 @@ module pregx_mystic_compositor (
                 if(layer!=3'd4)current_brightness<=tile_brightness[layer[1:0]];
             end
             TILE_RUN: if(advance_tile) begin
-                if(x==(violent ? 9'd383 : 9'd287)) begin done_tiles[layer]<=1'b1;state<=DRAIN;end
+                if(x==(wide_tiles ? 9'd383 : 9'd287)) begin done_tiles[layer]<=1'b1;state<=DRAIN;end
                 else x<=x+9'd1;
             end
             // Even a fully transparent tile may drain immediately. Allow the
@@ -235,6 +319,7 @@ module pregx_mystic_compositor (
             SELECT_WAIT: state<=OBJECTS;
             default: state<=IDLE;
         endcase
+        end
     end
     // Logical palette has11address bits; raw palette bit11 is outside the
     // actual2048-entry RAM, preserved at the producer for its own diagnostics.

@@ -112,7 +112,11 @@ module data_unloader
         .overflow_checking       ( "OFF"          ),
         .rdsync_delaypipe        ( 5              ),
         .underflow_checking      ( "OFF"          ),
-        .use_eab                 ( "OFF"          ),
+        // Keep this four-byte CDC FIFO in LUT RAM. The Intel metadata uses
+        // LPM_HINT for this synthesis option; capacity and all port/pipeline
+        // parameters stay identical. No additional M10K is permitted.
+        .lpm_hint                ( "RAM_BLOCK_TYPE=MLAB" ),
+        .use_eab                 ( "ON"           ),
         .wrsync_delaypipe        ( 5              )
     ) fifo_data_response (
         .data                    ( fifo_data_in   ),

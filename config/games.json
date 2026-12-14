@@ -39,7 +39,7 @@
       ],
       "rotation": 0,
       "status": "playable_Pocket_tested",
-      "validation_scope": "Historical Pocket qualification retained from release0.3. Current core received general confirmation; a Gaiapolis character-intro capture is available, no new per-game Mystic/Violent scene coverage inferred.",
+      "validation_scope": "Mystic Warriors working in the M5P07 Pocket retest with the intro workaround included.",
       "intro_names_workaround": "Scene-specific workaround preserved from0.2.1; enabled."
     },
     {
@@ -89,17 +89,21 @@
       "title": "Martial Champion (ver EAB)",
       "save_filename": "mtlchamp.sav",
       "rom_verified": true,
-      "implementation": "pending",
+      "implementation": "shared_core_playable",
       "visible_raster": [
         384,
         224
       ],
       "visible_origin": [
         32,
-        16
+        23
       ],
       "rotation": 0,
-      "status": "planned"
+      "status": "playable_Pocket_tested",
+      "pocket_qualified": true,
+      "mame_tag": "mame0289",
+      "mame_commit": "f34f02505e32c1993c6a782b6814232cbfc74e36",
+      "validation_scope": "EAB on Pocket with M5P07. Residual missing horizontal band in Rachel’s Shadow Attack in Egypt. Africa passed the reported retest."
     },
     {
       "id": 5,
@@ -120,15 +124,15 @@
       "status": "planned"
     }
   ],
-  "note": "Four playable profiles. Martial Champion and Monster Maulers remain hidden planned profiles. Physical scopes are per game and artifact.",
+  "note": "Five playable profiles. Monster Maulers remains planned. See validation scopes per game and artifact.",
   "mame_reference_pins": {
     "mystwarr": "76af2d6d907f0df822dca1d5146454cc5ee18294",
     "viostorm": "f34f02505e32c1993c6a782b6814232cbfc74e36"
   },
   "public_release": {
-    "version": "0.4.0",
-    "tag": "v0.4.0",
-    "url": "https://github.com/mmmax4/openFPGA-Konami-PreGX/releases/tag/v0.4.0",
-    "hardware_commit": "6c40292c70740833dd1e39455143e515b05a4d5a"
+    "version": "0.5.0",
+    "hardware_commit": "93bd68d05a644db4dc3e68e98492c5838677b4c5",
+    "tag": "v0.5.0",
+    "url": "https://github.com/mmmax4/openFPGA-Konami-PreGX/releases/tag/v0.5.0"
   }
 }

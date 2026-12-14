@@ -33,13 +33,15 @@ module k054539 #(
     parameter logic [7:0][15:0] GAIN_Q14 = {8{16'h4000}},
     parameter logic [7:0][15:0] GAIN_Q14_ALT = GAIN_Q14,
     parameter logic [7:0][15:0] GAIN_Q14_VIO = GAIN_Q14,
-    parameter logic [7:0][15:0] GAIN_Q14_METAM = GAIN_Q14
+    parameter logic [7:0][15:0] GAIN_Q14_METAM = GAIN_Q14,
+    parameter logic [7:0][15:0] GAIN_Q14_MARTIAL = GAIN_Q14
 ) (
     input  logic        clk,
     input  logic        reset,
     input  logic        cen_48k,        // one pulse per output sample
     input  logic        gain_vio,
     input logic gain_metam,
+    input logic gain_martial,
     input  logic        gain_alt,       // stable board profile, changed under reset
 
     // Z80 side
@@ -298,7 +300,7 @@ module k054539 #(
     logic signed [15:0] ch_val [8], ch_pval [8];
 
     logic  [2:0] ch;
-    wire [15:0] channel_gain = gain_metam ? GAIN_Q14_METAM[ch] : gain_vio ? GAIN_Q14_VIO[ch] : gain_alt ? GAIN_Q14_ALT[ch] : GAIN_Q14[ch];
+    wire [15:0] channel_gain = gain_martial ? GAIN_Q14_MARTIAL[ch] : gain_metam ? GAIN_Q14_METAM[ch] : gain_vio ? GAIN_Q14_VIO[ch] : gain_alt ? GAIN_Q14_ALT[ch] : GAIN_Q14[ch];
     logic [12:0] reverb_pos;
     logic signed [31:0] lval, rval;
     logic [23:0] delta, cur_pos, loop_pos;
@@ -313,6 +315,7 @@ module k054539 #(
     logic [12:0] rvb_addr;              // read and write address of port B
     logic        rvb_we;
     logic [15:0] rvb_wdata;
+    logic [15:0] rvb_add; // consumed only after the preceding A_RVB_RD2
     logic        rrom_req;
     logic        wb_we, ko_we;          // renderer -> register file
     logic  [2:0] wb_ch, ko_ch;
@@ -357,6 +360,23 @@ module k054539 #(
     logic  [3:0] pan_d;
     logic [15:0] vt, bvt, pl, pr, m_l, m_r, m_b;
     logic [31:0] u_l, u_r, u_b;
+
+    // Volume arithmetic is payload. Each original capture edge is preserved:
+    // CHX parameters -> CHV1 pan -> CHV2 product -> CHV3 gain -> CHV4 cap.
+    // Parameters stay stable through the consumer; free-running these stages
+    // removes global reset/FSM enables from packed DSP input/output registers.
+    // CHV4 remains the sole volume commit, and reset still cancels the FSM and
+    // every sample/reverb/write validity signal. Invalid payload is unconsumed.
+    always_ff @(posedge clk) begin
+        pan_d <= pan;
+        vt <= vol_tab[vol]; bvt <= vol_tab[bval];
+        pl <= pan_tab[pan_d]; pr <= pan_tab[4'd14 - pan_d];
+        m_l <= q14mul(vt, pl); m_r <= q14mul(vt, pr);
+        m_b <= q14mul(bvt, 16'h2000);
+        u_l <= m_l * channel_gain;
+        u_r <= m_r * channel_gain;
+        u_b <= m_b * channel_gain;
+    end
 
     function automatic logic signed [16:0] dpcm(input logic [3:0] n);
         case (n)
@@ -438,18 +458,14 @@ module k054539 #(
                         is_dpcm  <= (mode[3:2] == 2'b10);
                         loop_en  <= mode1[0];
                         // volume pipeline: tables, pan tables, product, gain and cap
-                        pan_d <= pan; vt <= vol_tab[vol]; bvt <= vol_tab[bval];
                         ast <= A_CHV1;
                     end
                 end
-                A_CHV1: begin pl <= pan_tab[pan_d]; pr <= pan_tab[4'd14 - pan_d]; ast <= A_CHV2; end
-                A_CHV2: begin m_l <= q14mul(vt, pl); m_r <= q14mul(vt, pr); m_b <= q14mul(bvt, 16'h2000); ast <= A_CHV3; end
+                A_CHV1: ast <= A_CHV2;
+                A_CHV2: ast <= A_CHV3;
                 A_CHV3: begin
                     // Select the board's gain before the existing registered
                     // multiply; no extra chip, sample phase or RAM is required.
-                    u_l <= m_l * channel_gain;
-                    u_r <= m_r * channel_gain;
-                    u_b <= m_b * channel_gain;
                     ast <= A_CHV4;
                 end
                 A_CHV4: begin
@@ -525,15 +541,20 @@ module k054539 #(
                                     (accurate_gaia ? {1'b0, reverb_pos} : 14'd0));
                     ast <= A_RVB_RD2;
                 end
-                A_RVB_RD2: ast <= A_RVB_WR;                    // rvb_q catches up with rvb_addr
-                A_RVB_WR: begin
-                    // the ring holds int16; MAME truncates the scaled sample the same way
+                A_RVB_RD2: begin
+                    // rvb_q catches up while the exact signed32 gain product
+                    // is registered. WR keeps its original modular sum/edge.
                     /* verilator lint_off UNUSEDSIGNAL */
                     logic signed [31:0] add;
                     /* verilator lint_on UNUSEDSIGNAL */
                     add = ($signed(cur_val) * $signed({1'b0, rbvol})) >>> 14;
-                    rvb_we <= 1'b1;                              // at rvb_addr, the entry just read
-                    rvb_wdata <= 16'($signed(rvb_q) + add[15:0]);
+                    rvb_add <= add[15:0];
+                    ast <= A_RVB_WR;
+                end
+                A_RVB_WR: begin
+                    // Product was captured on RD2; preserve the int16 sum.
+                    rvb_we <= 1'b1;
+                    rvb_wdata <= 16'($signed(rvb_q) + rvb_add);
                     if (is_dpcm) begin
                         ch_pfrac[ch] <= {cur_pos[0], cur_pfrac[15:1]};
                         ch_pos[ch]   <= {1'b0, cur_pos[23:1]};

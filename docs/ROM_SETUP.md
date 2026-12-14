@@ -1,7 +1,8 @@
 # Original ROM setup
 
 **gaiapols / Gaiapolis (ver EAF)**, **mystwarr / Mystic Warriors (ver EAA)**
-**viostorm / Violent Storm (ver EAC)** and **metamrph / Metamorphic Force (ver EAA)** are playable selections. Supply your own complete original sets, including their
+**viostorm / Violent Storm (ver EAC)**, **metamrph / Metamorphic Force (ver EAA)** and
+**mtlchamp / Martial Champion (ver EAB)** are playable selections. Supply your own complete original sets, including their
 factory EEPROM members. No program, graphics, sample or EEPROM patch is applied.
 The recipe/builders check original sizes/checksums and preserve original data.
 
@@ -54,9 +55,19 @@ packing. The default output is `private/metamrph-m4/metamrph.rom`. Original
 factory EEPROM bytes initialize only the ROM image; an existing save is never
 installed or replaced. Use fresh output paths for repeated builds.
 
+For Martial Champion, place the original EAB `mtlchamp.zip` in `roms/` and run:
+
+```sh
+python3 scripts/build_mtlchamp_image.py
+```
+
+The builder uses pinned MAME 0.289 declarations. It checks each original member
+and reverses its transport packing for verification. The game image is
+`private/mtlchamp-m5/mtlchamp.rom`. Use fresh output paths for repeated builds.
+
 For a release or locally built Pocket package, copy the images to
-`Assets/pregx/mmmax4.pregx/gaiapols.rom` and `mystwarr.rom`, `viostorm.rom` and `metamrph.rom` on the SD. Copy the
+`Assets/pregx/mmmax4.pregx/gaiapols.rom` and `mystwarr.rom`, `viostorm.rom`, `metamrph.rom` and `mtlchamp.rom` on the SD. Copy the
 package's Cores, Platforms, Assets and Presets trees to the SD root and open
-**Arcade Multi → Konami pre-GX**. Choose one of the four installed games.
-Settings use independent `gaiapols.sav`, `mystwarr.sav` `viostorm.sav` and `metamrph.sav` files under
+**Arcade Multi → Konami pre-GX**. Choose one of the five installed games.
+Settings use independent `gaiapols.sav`, `mystwarr.sav` `viostorm.sav`, `metamrph.sav` and `mtlchamp.sav` files under
 `Saves/pregx/mmmax4.pregx/`. Preserve existing saves; no replacement is supplied.

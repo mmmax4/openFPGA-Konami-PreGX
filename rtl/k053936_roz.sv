@@ -123,13 +123,19 @@ module k053936_roz #(
     // ------------------------------------------------------- frame pacing
     logic signed [9:0] disp;            // the line the display shows now (-1 before the first)
     logic        [8:0] need, rline;     // the line due at the next pulse; the next line to render
+    logic [9:0] rline_due;
     logic              need_v;
     wire signed  [9:0] disp_new = $signed({1'b0, line}) - $signed(10'(VIS_Y0 + 1));
-    // Equivalent over all 9-bit line/rline values. Keep the constant add on
-    // local rline: line no longer traverses a subtract and compare before
-    // the RAM write-enable. Ten bits retain the carry at the upper boundary.
-    wire               behind   = line_start && ({1'b0, line} >= ({1'b0, rline} + 10'(VIS_Y0 + 1)));
+    // Maintain rline+origin+1 at the SAME transitions as rline. Cancellation
+    // no longer crosses an add and compare before every renderer enable.
+    // Ten bits retain the upper carry; no input/control cycle is delayed.
+    wire               behind   = line_start && ({1'b0, line} >= rline_due);
     wire               abandon  = prestart || behind;
+    // synthesis translate_off
+    always_ff @(posedge clk)
+        if(!reset && rline_due !== ({1'b0,rline}+10'(VIS_Y0+1)))
+            $fatal(1,"ROZ paired line threshold lost its source cycle");
+    // synthesis translate_on
     assign busy = need_v && (need < 9'(VIS_H)) && (rline <= need);
     wire [9:0] lead_w = {1'b0, rline} - {1'b0, need};
     assign lead = lead_w[9] ? 4'd0 : (lead_w > 10'd15) ? 4'd15 : lead_w[3:0];
@@ -243,7 +249,11 @@ module k053936_roz #(
     wire [6:0] ent_now={hit_way,lookup_set};
     assign attr_rd=tag_q[hit_way][17:13];
     wire [4:0] fill_set=cache_set(ti);
-    wire [2:0] victim_tree=replace_tree[fill_set];
+    // The set and its replacement tree are stable throughout all three
+    // map reads on a miss. Prepare this read before selecting the victim;
+    // srcx/srcy no longer cross the 32-entry mux and the victim decoder.
+    logic [2:0] victim_tree;
+    always_ff @(posedge clk) victim_tree <= replace_tree[fill_set];
     wire [1:0] victim_way=!tag_q[0][18] ? 2'd0 :
                           !tag_q[1][18] ? 2'd1 :
                           !tag_q[2][18] ? 2'd2 :
@@ -307,13 +317,17 @@ module k053936_roz #(
             st <= R_IDLE; map_req <= 1'b0; blk_req <= 1'b0; unsupported <= 1'b0;
             for(int rs=0;rs<32;rs++) replace_tree[rs]<='0;
             rline <= 9'(VIS_H); need <= '0; need_v <= 1'b0; disp <= -10'sd1; rd_base <= '0;
+            rline_due <= 10'(VIS_H+VIS_Y0+1);
         end else begin
             if (prestart) begin
-                rline <= '0; disp <= -10'sd1; need_v <= 1'b0;
+                rline <= '0; rline_due <= 10'(VIS_Y0+1); disp <= -10'sd1; need_v <= 1'b0;
             end else if (line_start) begin
                 need <= line - 9'(VIS_Y0); need_v <= 1'b1;
                 disp <= disp_new; rd_base <= bank_base(disp_new[2:0]);
-                if (behind) rline <= line - 9'(VIS_Y0);
+                if (behind) begin
+                    rline <= line - 9'(VIS_Y0);
+                    rline_due <= {1'b0,line} + 10'd1;
+                end
             end
 
             if (abandon) begin
@@ -370,6 +384,7 @@ module k053936_roz #(
                         cy <= cy + $unsigned(incxy);
                         if (cur_x == VIS_W[LB_AW-1:0] - 1) begin
                             st <= R_IDLE; rline <= rline + 9'd1;
+                            rline_due <= rline==9'h1ff ? 10'(VIS_Y0+1) : rline_due+10'd1;
                         end else begin
                             cur_x <= cur_x + 1'd1;
                             st <= R_PIX;

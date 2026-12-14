@@ -18,7 +18,7 @@ set_global_assignment -name TOP_LEVEL_ENTITY apf_top
 # Compiler Assignments
 # ==============================================================================
 # LOCAL pre-GX: both detected CPUs, one Quartus flow, simulations idle at fit.
-set_global_assignment -name NUM_PARALLEL_PROCESSORS 2
+set_global_assignment -name NUM_PARALLEL_PROCESSORS 1
 # Area-first: the enable-stepped cores have generous multicycle budgets (see
 # the .sdc), so trading peak Fmax for logic density is the right side of the
 # curve -- the SPEED/HIGH-PERFORMANCE setting overflowed the device by 59 ALMs.

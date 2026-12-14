@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0
+
+- Add the original EAB revision of Martial Champion with independent settings and saves.
+- Correct its frame alignment, K056832 line-scroll and sprite/tile effects, including
+  Continue, Jin's lanterns and Rachel's Shadow Attack. A missing band in the trail
+  has been observed in the Egypt stage on Pocket.
+- Restore the Martial Champion banner logo to its original position and encode the
+  mmmax4 creator icon in the format consumed by Pocket and openFPGA Library.
+
 ## 0.4.0 — 2026-11-08
 
 - Adds Metamorphic Force (ver EAA), confirmed working on Pocket, with original-data ROM builder, separate save/settings and matching menu preset.

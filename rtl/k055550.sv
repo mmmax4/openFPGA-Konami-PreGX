@@ -43,6 +43,7 @@ module k055550 #(
 ) (
     input  logic        clk,
     input  logic        reset,
+    input  logic        martial, // mutually exclusive K053990 command personality
 
     // the 68000's register port
     input  logic        wr,              // a CPU write to the chip, one clock
@@ -75,10 +76,19 @@ module k055550 #(
         S_CP_INIT, S_CP_R0, S_CP_R1, S_CP_W0, S_CP_W1, S_CP_NEXT,
         S_CL_INIT, S_CL_SRC, S_CL_SRCW, S_CL_ZERO, S_CL_TGT, S_CL_TGTW, S_CL_DELTA, S_CL_TEST, S_CL_HIT, S_CL_NEXT,
         S_HM_INIT, S_HM_MUL, S_HM_CMP, S_HM_NEXT, S_HM_FIN,
-        S_A1, S_A2, S_A3
+        S_A1, S_A2, S_A3,
+        S_MC_INIT, S_MC_MOD, S_MC_MODW, S_MC_SRC, S_MC_SRCW, S_MC_DST, S_MC_NEXT,
+        S_HM_RESULT
     } st_t;
     st_t st, ret;
 
+    // Martial personality reuses the qualified register bank, address/data
+    // registers, count and bus strobe sequencer. No parallel bus master/RAM.
+    // Contracts compared with MAME0289 K053990_martchmp_word_w and current
+    // jlrh9af99a27 mtlchamp_k053990.v; no upstream mixer approximation imported.
+    logic mc_word,mc_list;
+    wire[15:0]mc_mode={r[13][7:0],r[15][7:0]};
+    wire[8:0]mc_count=r[8][7:0]==8'd2 ? {r[8][15:8],1'b0} : {1'b0,r[8][15:8]};
     logic        start;
     logic  [7:0] cmd;
     logic [15:0] acc_rd;                 // the last word read
@@ -109,12 +119,28 @@ module k055550 #(
     logic [61:0] h_prod;
     logic [45:0] h_t;
     logic  [2:0] h_j;
+    logic [15:0] hm_result;
 
     // Same signed axis rejection, split at sum/difference boundaries.
     logic signed [20:0] cl_source, cl_target, cl_width, cl_delta;
     wire signed [20:0] cl_absolute = cl_delta[20] ? -cl_delta : cl_delta;
 
     wire [15:0] hdx = r[12], hdy = r[13];
+
+    // Invalid payload is free-running. Only S_HM_RESULT commits it, on the
+    // edge following the original terminal calculation. Reset cancels that
+    // state, so no reset/CPU-write priority belongs in this payload's enable.
+    logic signed [9:0] hm_angle;
+    always_comb begin
+        hm_angle=h_neg ? -$signed({4'd0,h_q}) : $signed({4'd0,h_q});
+        if(h_dxneg)hm_angle=hm_angle+10'sd128;
+    end
+    always_ff @(posedge clk) begin
+        if(st==S_HM_FIN)hm_result<={8'h00,8'(hm_angle-10'sd64)};
+        else if(hdx==16'd0)
+            hm_result<=hdy[15] ? 16'h0080 : hdy==16'd0 ? {8'h00,lfsr[7:0]} : 16'h0000;
+        else hm_result<=hdx[15] ? 16'h0040 : 16'h00c0;
+    end
 
     always_ff @(posedge clk) begin
         lfsr <= {lfsr[14:0], lfsr[15] ^ lfsr[13] ^ lfsr[12] ^ lfsr[10]};
@@ -129,11 +155,11 @@ module k055550 #(
             if (wr) begin
                 if (be[1]) r[idx][15:8] <= wdata[15:8];
                 if (be[0]) r[idx][7:0]  <= wdata[7:0];
-                if (idx == 5'd0 && be[1]) begin start <= 1'b1; cmd <= wdata[15:8]; end
+                if ((martial ? idx==5'd12 : idx==5'd0) && be[1]) begin start <= 1'b1; cmd <= wdata[15:8]; end
             end
 
             case (st)
-                S_IDLE: if (start) st <= S_DEC;
+                S_IDLE: if (start) st <= martial ? S_MC_INIT : S_DEC;
 
                 S_DEC: begin
                     case (cmd)
@@ -145,6 +171,47 @@ module k055550 #(
                         8'hc0: st <= S_HM_INIT;
                         default: st <= S_IDLE;           // 0x87 and anything unknown: no effect
                     endcase
+                end
+
+                // K053990: exact original copy/list modifier contracts.
+                // MAME's zero count performs no memory transaction; do not
+                // inherit the reference HDL's one-iteration count0 edge.
+                S_MC_INIT: begin
+                    adr<={8'd0,r[1][7:0],r[0]};dst<={8'd0,r[3][7:0],r[2]};
+                    cptr<={8'd0,r[5][7:0],r[4]};
+                    mc_word<=mc_mode!=16'hff00;mc_list<=mc_mode==16'h00ff;
+                    if(mc_mode==16'h00ff)begin
+                        adr<={8'd0,r[1][7:0],r[0]}+{23'd0,r[8][7:0],1'b0};
+                        dst<={8'd0,r[3][7:0],r[2]}+{23'd0,r[8][7:0],1'b0};
+                        bsz<={24'd0,r[1][15:8]};skp<={1'b0,r[3][15:8]};cnt<=9'd256;st<=S_MC_MOD;
+                    end else if(mc_mode==16'hff00 || mc_mode==16'hffff)begin
+                        bsz<={24'd0,r[10][7:0]}+(mc_mode==16'hffff ? 32'd2 : 32'd1);
+                        skp<={1'b0,r[11][7:0]}+(mc_mode==16'hffff ? 9'd2 : 9'd1);
+                        cnt<=mc_count;st<=mc_count==0 ? S_IDLE : S_MC_SRC;
+                    end else st<=S_IDLE;
+                end
+                S_MC_MOD:begin
+                    m_we<=1'b0;m_a<=cptr[23:1];m_be<=2'b11;ret<=S_MC_MODW;st<=S_A1;
+                end
+                S_MC_MODW:begin
+                    w_hi<=acc_rd;cptr<=cptr+{24'd0,r[5][15:8]};st<=S_MC_SRC;
+                end
+                S_MC_SRC:begin
+                    m_we<=1'b0;m_a<=adr[23:1];m_be<=mc_word ? 2'b11 : adr[0] ? 2'b01 : 2'b10;
+                    ret<=S_MC_SRCW;st<=S_A1;
+                end
+                S_MC_SRCW:begin
+                    w_lo<=mc_list ? acc_rd+w_hi : mc_word ? acc_rd :
+                        adr[0] ? {8'd0,acc_rd[7:0]} : {8'd0,acc_rd[15:8]};
+                    adr<=adr+bsz;st<=S_MC_DST;
+                end
+                S_MC_DST:begin
+                    m_we<=1'b1;m_a<=dst[23:1];m_be<=mc_word ? 2'b11 : dst[0] ? 2'b01 : 2'b10;
+                    m_wd<=mc_word ? w_lo : {w_lo[7:0],w_lo[7:0]};ret<=S_MC_NEXT;st<=S_A1;
+                end
+                S_MC_NEXT:begin
+                    dst<=dst+{23'd0,skp};cnt<=cnt-9'd1;
+                    st<=cnt==9'd1 ? S_IDLE : mc_list ? S_MC_MOD : S_MC_SRC;
                 end
 
                 // ---------------------------------------------------- memset
@@ -239,7 +306,7 @@ module k055550 #(
                         k <= k + 4'd1; st <= S_CL_TGT;
                     end
                 end
-                S_CL_DELTA: begin cl_delta <= cl_source-cl_target; st <= S_CL_TEST; end
+                S_CL_DELTA: begin m_a<=hit[23:1]; cl_delta <= cl_source-cl_target; st <= S_CL_TEST; end
                 S_CL_TEST: begin
                     if (cl_absolute >= cl_width) st <= S_CL_NEXT;
                     else if (axis == 2'd2) st <= S_CL_HIT;
@@ -247,7 +314,7 @@ module k055550 #(
                 end
                 // collision confirmed: the byte at the hit list's current place becomes 0x80
                 S_CL_HIT: begin
-                    m_we <= 1'b1; m_a <= hit[23:1]; m_wd <= 16'h8080; m_be <= hit[0] ? 2'b01 : 2'b10;
+                    m_we <= 1'b1; m_wd <= 16'h8080; m_be <= hit[0] ? 2'b01 : 2'b10;
                     ret <= S_CL_NEXT; st <= S_A1;
                 end
                 // the next target, or the next source object
@@ -262,11 +329,9 @@ module k055550 #(
                 // ------------------------------------------------ homing vector
                 S_HM_INIT: begin
                     if (hdx == 16'd0) begin
-                        r[16] <= (hdy[15] ? 16'h0080 : (hdy == 16'd0) ? {8'h00, lfsr[7:0]} : 16'h0000);
-                        st <= S_IDLE;
+                        st <= S_HM_RESULT;
                     end else if (hdy == 16'd0) begin
-                        r[16] <= hdx[15] ? 16'h0040 : 16'h00c0;
-                        st <= S_IDLE;
+                        st <= S_HM_RESULT;
                     end else begin
                         h_a <= hdy[15] ? -hdy : hdy;                // |dy|, up to 32768: 16 bits unsigned
                         h_b <= hdx[15] ? -hdx : hdx;
@@ -298,12 +363,14 @@ module k055550 #(
                     end
                 end
                 S_HM_FIN: begin
-                    logic signed [9:0] ang;
-                    ang = h_neg ? -$signed({4'd0, h_q}) : $signed({4'd0, h_q});
-                    if (h_dxneg) ang = ang + 10'sd128;
-                    r[16] <= {8'h00, 8'(ang - 10'sd64)};
-                    st <= S_IDLE;
+                    st <= S_HM_RESULT;
                 end
+                // Preserve the original terminal-edge calculation/RNG sample.
+                // busy remains asserted until the registered result commits;
+                // the board holds the CPU throughout this one extra clock.
+                // Writes during busy are outside that board/public fixture
+                // contract; reset still cancels pending commit above.
+                S_HM_RESULT: begin r[16] <= hm_result; st <= S_IDLE; end
 
                 // --------------------------- one bus access: m_* set, then the strobe, then done
                 S_A1: st <= S_A2;

@@ -11,8 +11,9 @@ trap 'result=$?; cd "$pregx_root"; python3 scripts/build_manifest.py end "$resul
 cd projects
 case "${1:-compile}" in
     compile) "$quartus_dir/quartus_sh" --flow compile gaia_pocket.qpf ;;
+    elab) "$quartus_dir/quartus_map" gaia_pocket --read_settings_files=on --write_settings_files=off --analysis_and_elaboration ;;
     map) "$quartus_dir/quartus_map" gaia_pocket --read_settings_files=on --write_settings_files=off ;;
     sta) "$quartus_dir/quartus_sta" gaia_pocket --do_report_timing ;;
     audit-sdram) "$quartus_dir/quartus_sta" -t ../scripts/report_sdram_timing.tcl ;;
-    *) echo 'usage: bash scripts/build.sh [compile|map|sta|audit-sdram]' >&2; exit 2 ;;
+    *) echo 'usage: bash scripts/build.sh [compile|elab|map|sta|audit-sdram]' >&2; exit 2 ;;
 esac

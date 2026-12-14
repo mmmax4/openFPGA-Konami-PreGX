@@ -1,38 +1,21 @@
-Konami pre-GX — release 0.4.0 — mmmax4
+Konami pre-GX 0.5.0 for Analogue Pocket, by mmmax4
 
-Playable profiles: Gaiapolis (ver EAF), Mystic Warriors (ver EAA),
-Violent Storm (ver EAC), Metamorphic Force (ver EAA).
-Metamorphic Force gameplay is confirmed on Analogue Pocket; previous three-game
-Pocket results and Mystic's0.2.1 scene-specific intro workaround are retained.
-Gateware is byte-identical to the Pocket-tested m4p01 candidate. Release metadata
-and the four-game banner do not change the FPGA hardware.
+Playable games
+Gaiapolis (ver EAF), Mystic Warriors (ver EAA), Violent Storm (ver EAC),
+Metamorphic Force (ver EAA), and Martial Champion (ver EAB).
 
-INSTALL
-Copy Cores/, Platforms/, Assets/ and Presets/ to the SD root, merging contents.
-Presets is required for per-game menu labels. Preserve original ROMs and saves.
-Open Arcade Multi -> Konami pre-GX and select an installed game.
-Supply original gaiapols, mystwarr, viostorm and metamrph sets; no ROM, factory
-EEPROM dump or save is included. Use the matching source ROM builders and copy
-gaiapols.rom, mystwarr.rom, viostorm.rom and metamrph.rom into
-Assets/pregx/mmmax4.pregx/. Saves remain separate MAME-style .sav names under
-Saves/pregx/mmmax4.pregx/. This package never installs or replaces a save.
-ROM setup: https://github.com/mmmax4/openFPGA-Konami-PreGX/blob/v0.4.0/docs/ROM_SETUP.md
+Copy Cores/, Platforms/, Assets/ and Presets/ to the SD root. Include Presets
+for the correct per-game menu labels. Preserve your original ROMs and saves.
+Open Arcade Multi > Konami pre-GX and select an installed game.
+Build the game images from your own original sets using docs/ROM_SETUP.md
+in the source package. This archive contains no game ROM or save.
 
-CORRESPONDING SOURCE AND TOOLS (separate download, not needed on the SD)
-https://github.com/mmmax4/openFPGA-Konami-PreGX/releases/tag/v0.4.0
-Download mmmax4.pregx-v0.4.0-source.zip alongside the binary archive.
-It preserves TG68K.C preferred VHDL, generated source, conversion recipe,
-build scripts, pinned dependencies, original notices and functional tests.
-SHA256SUMS verifies both archives. Analogizer CRT/SNAC, all multiplayer and
-high-score persistence remain separately unqualified. No complete-playthrough
-or complete original-program simulation qualification is claimed.
+Martial Champion was tested on Pocket with this FPGA bitstream. The Shadow
+Attack trail can still show a missing band in the Egypt stage. Earlier
+Pocket testing of the other supported games is documented in the source.
 
-ADDITIONAL METAMORPHIC FORCE PROVENANCE
-K053250 Pocket derivative: decoryah/Arcade-MetamorphicForce_MiSTer,
-commit879420178efb2e632e140c51311f1ffe72caaa31, Copyright (C)2026 decoryah,
-GPL-3.0. Pocket scheduling/memory integration adaptations: mmmax4, November2026.
-Original source/tests/README/GPLv3 accompany the corresponding source archive.
-Original inherited terms and notices below remain applicable and unchanged.
+Corresponding source: https://github.com/mmmax4/openFPGA-Konami-PreGX/releases/tag/v0.5.0
+ROM setup: https://github.com/mmmax4/openFPGA-Konami-PreGX/blob/v0.5.0/docs/ROM_SETUP.md
 
 CREDITS AND REQUIRED NOTICES
 Applicable project code is GNU GPLv3. TG68K.C is used under LGPL-3.0-or-later;

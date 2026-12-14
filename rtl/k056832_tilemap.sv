@@ -40,6 +40,7 @@ module k056832_tilemap #(
     input  logic        reset,
     input  logic        violent,
     input logic metam,
+    input logic martial,
     input  logic        mystic,       // stable profile: five planes,288px at x24
 
     // Begin rendering the line that is displayed next. `line` is its raster y.
@@ -79,10 +80,10 @@ module k056832_tilemap #(
 );
     // Profile settles long before any line is released. Keep the render
     // decoders local instead of driving them through the board-wide net.
-    (* preserve, dont_merge *) logic render_mystic, render_violent,render_metam,render_family;
+    (* preserve, dont_merge *) logic render_mystic, render_violent,render_metam,render_martial,render_family;
     always_ff @(posedge clk) begin
-        render_mystic<=mystic;render_violent<=violent;render_metam<=metam;
-        render_family<=mystic || violent || metam;
+        render_mystic<=mystic || martial;render_martial<=martial;render_violent<=violent;render_metam<=metam;
+        render_family<=mystic || violent || metam || martial;
     end
     // ------------------------------------------------------------- registers
     // flip/palette bit split, k056832_device::get_tile_info
@@ -104,8 +105,8 @@ module k056832_tilemap #(
     localparam logic signed [9:0] OFFS_Y [4] = '{ -10'sd1, 10'sd0, 10'sd0, 10'sd0 };
 
     localparam logic signed [9:0] MW_OFFS_X [4] = '{-10'sd5,-10'sd3,-10'sd1,10'sd0};
-    wire [LB_AW:0] render_width = render_metam ? (LB_AW+1)'(288) : render_violent ? (LB_AW+1)'(384) : render_mystic ? (LB_AW+1)'(288) : (LB_AW+1)'(VIS_W);
-    wire [11:0] visible_x0 = (render_mystic || render_metam) ? 12'd24 : 12'(VIS_X0);
+    wire [LB_AW:0] render_width = render_martial ? (LB_AW+1)'(384) : render_metam ? (LB_AW+1)'(288) : render_violent ? (LB_AW+1)'(384) : render_mystic ? (LB_AW+1)'(288) : (LB_AW+1)'(VIS_W);
+    wire [11:0] visible_x0 = render_martial ? 12'd32 : (render_mystic || render_metam) ? 12'd24 : 12'(VIS_X0);
     localparam logic signed [9:0] VS_OFFS_X [4] = '{-10'sd1,10'sd1,10'sd3,10'sd4};
     // Fold the profile/layer constants before the live scroll adder.
     localparam logic [11:0] GX_X_ORIGIN [4] = '{12'(VIS_X0 - int'(OFFS_X[0])), 12'(VIS_X0 - int'(OFFS_X[1])), 12'(VIS_X0 - int'(OFFS_X[2])), 12'(VIS_X0 - int'(OFFS_X[3]))};
@@ -114,14 +115,17 @@ module k056832_tilemap #(
     localparam logic [11:0] MW_VS_X_ORIGIN [4] = '{12'(24 - int'(VS_OFFS_X[0])), 12'(24 - int'(VS_OFFS_X[1])), 12'(24 - int'(VS_OFFS_X[2])), 12'(24 - int'(VS_OFFS_X[3]))};
     localparam logic signed[9:0] M4_OFFS_X[4]='{10'sd2,10'sd4,10'sd6,10'sd7};
     localparam logic[11:0] M4_X_ORIGIN[4]='{12'd22,12'd20,12'd18,12'd17};
+    localparam logic signed[9:0] M5_OFFS_X[4]='{-10'sd6,-10'sd4,-10'sd2,-10'sd1};
+    localparam logic[11:0] M5_X_ORIGIN[4]='{12'd38,12'd36,12'd34,12'd33};
+    wire page_native=render_metam || render_martial;
     wire[8:0]line_a=render_metam ? line-9'd2 : line;
-    wire flip_y=render_metam && regs[0][5];
+    wire flip_y=(render_metam || render_martial) && regs[0][5];
     wire signed[10:0]corr_y=regs[30][10:0];
-    wire [11:0] layer_x_origin = render_metam ? M4_X_ORIGIN[cur_l] : render_violent
-        ? (render_mystic ? MW_VS_X_ORIGIN[cur_l] : VS_X_ORIGIN[cur_l])
-        : (render_mystic ? MW_X_ORIGIN[cur_l] : GX_X_ORIGIN[cur_l]);
-    wire signed [9:0] layer_offs_x = render_metam ? M4_OFFS_X[cur_l] : render_violent ? VS_OFFS_X[cur_l] : render_mystic ? MW_OFFS_X[cur_l] : OFFS_X[cur_l];
-    wire signed [9:0] layer_offs_y = render_family ? 10'sd0 : OFFS_Y[cur_l];
+    wire [11:0] layer_x_origin = render_martial ? layer12(M5_X_ORIGIN[0],M5_X_ORIGIN[1],M5_X_ORIGIN[2],M5_X_ORIGIN[3]) : render_metam ? layer12(M4_X_ORIGIN[0],M4_X_ORIGIN[1],M4_X_ORIGIN[2],M4_X_ORIGIN[3]) : render_violent
+        ? (render_mystic ? layer12(MW_VS_X_ORIGIN[0],MW_VS_X_ORIGIN[1],MW_VS_X_ORIGIN[2],MW_VS_X_ORIGIN[3]) : layer12(VS_X_ORIGIN[0],VS_X_ORIGIN[1],VS_X_ORIGIN[2],VS_X_ORIGIN[3]))
+        : (render_mystic ? layer12(MW_X_ORIGIN[0],MW_X_ORIGIN[1],MW_X_ORIGIN[2],MW_X_ORIGIN[3]) : layer12(GX_X_ORIGIN[0],GX_X_ORIGIN[1],GX_X_ORIGIN[2],GX_X_ORIGIN[3]));
+    wire signed [9:0] layer_offs_x = render_martial ? layer10(M5_OFFS_X[0],M5_OFFS_X[1],M5_OFFS_X[2],M5_OFFS_X[3]) : render_metam ? layer10(M4_OFFS_X[0],M4_OFFS_X[1],M4_OFFS_X[2],M4_OFFS_X[3]) : render_violent ? layer10(VS_OFFS_X[0],VS_OFFS_X[1],VS_OFFS_X[2],VS_OFFS_X[3]) : render_mystic ? layer10(MW_OFFS_X[0],MW_OFFS_X[1],MW_OFFS_X[2],MW_OFFS_X[3]) : layer10(OFFS_X[0],OFFS_X[1],OFFS_X[2],OFFS_X[3]);
+    wire signed [9:0] layer_offs_y = render_family ? 10'sd0 : layer10(OFFS_Y[0],OFFS_Y[1],OFFS_Y[2],OFFS_Y[3]);
 
     wire flip_global = |regs[0][5:4];
 
@@ -167,7 +171,16 @@ module k056832_tilemap #(
     typedef enum logic [2:0] { S_IDLE, S_SETUP, S_SCRL, S_SCRL2, S_RUN } state_t;
     state_t st;
 
-    logic  [1:0] cur_l;
+    logic [1:0] cur_l;
+    (* preserve, dont_merge *) logic [3:0] cur_layer_onehot;
+    function automatic logic [11:0] layer12(input logic [11:0] a,b,c,d);
+        return ({12{cur_layer_onehot[0]}}&a)|({12{cur_layer_onehot[1]}}&b)|
+               ({12{cur_layer_onehot[2]}}&c)|({12{cur_layer_onehot[3]}}&d);
+    endfunction
+    function automatic logic [9:0] layer10(input logic [9:0] a,b,c,d);
+        return ({10{cur_layer_onehot[0]}}&a)|({10{cur_layer_onehot[1]}}&b)|
+               ({10{cur_layer_onehot[2]}}&c)|({10{cur_layer_onehot[3]}}&d);
+    endfunction
     logic [LB_AW-1:0] cur_x;         // E: next line-buffer x
     logic [11:0] vx;                 // E: source x of the pixel being emitted
     logic [10:0] vy;                 // source y, fixed for the line
@@ -191,16 +204,23 @@ module k056832_tilemap #(
     (* ramstyle = "logic" *) logic [31:0] row_cache_data [ROW_CACHE_ENTRIES];
     (* ramstyle = "logic" *) logic [7:0] row_cache_fifth [ROW_CACHE_ENTRIES];
     logic [ROW_CACHE_ENTRIES-1:0] row_cache_hits;
+    logic [ROW_CACHE_ENTRIES-1:0] normal_row_hits, reversed_row_hits;
     logic [31:0] row_cache_selected;
     logic [7:0] row_cache_selected_fifth;
+    // Compare the incoming code and both row choices as it enters R_REQ.
+    // Tag storage holds through that edge. Choose the mask using the live
+    // flip bit in R_REQ, on the same edge as the ROM address selection.
+    always_ff @(posedge clk) begin
+        for (int c = 0; c < ROW_CACHE_ENTRIES; c++) begin
+            normal_row_hits[c] <= row_cache_valid[c] && row_cache_tag[c] == {code_v,vy[2:0]};
+            reversed_row_hits[c] <= row_cache_valid[c] && row_cache_tag[c] == {code_v,~vy[2:0]};
+        end
+    end
     always_comb begin
         row_cache_hits='0;
         row_cache_selected='0;row_cache_selected_fifth='0;
         for(int c=0;c<ROW_CACHE_ENTRIES;c++) begin
-            // Compare both possible Y rows in parallel with the code. Keep
-            // the late layer/attribute flip selector outside the 19-bit match.
-            row_cache_hits[c]=row_cache_valid[c] && row_cache_tag[c][18:3]==code &&
-                (attr_yflip ? row_cache_tag[c][2:0]==~vy[2:0] : row_cache_tag[c][2:0]==vy[2:0]);
+            row_cache_hits[c] = attr_yflip ? reversed_row_hits[c] : normal_row_hits[c];
             row_cache_selected |= row_cache_data[c] & {32{row_cache_hits[c]}};
             row_cache_selected_fifth |= row_cache_fifth[c] & {8{row_cache_hits[c]}};
         end
@@ -226,16 +246,35 @@ module k056832_tilemap #(
     wire [1:0] colspan  = regs[lx][1:0];
 
     // page index inside the 4x4 grid, wrapping on the layer's span
-    wire [1:0] page_r = rowstart + (render_metam ? vy[9:8] : (vy[10:9] + {1'b0,vy[8]}));
-    wire [1:0] page_c = colstart + (render_metam ? fvx[10:9] : (fvx[11:10] + {1'b0,fvx[9]}));
+    wire [1:0] page_r = rowstart + (page_native ? vy[9:8] : (vy[10:9] + {1'b0,vy[8]}));
+    wire [1:0] page_c = colstart + (page_native ? fvx[10:9] : (fvx[11:10] + {1'b0,fvx[9]}));
     wire [3:0] page   = {page_r, page_c};
     // word address: page * 4096 + (ty*64 + tx) * 2
     wire [15:0] vram_base = {page, vy[7:3], fvx[8:3], 1'b0};
 
     // decoded from the latched attribute word, used by R
     wire [3:0] flips4    = {1'b0, sm_flips};
-    wire       attr_flip = attr[flips4];        // x flip; y flip feeds attr_fy
-    wire [3:0] fliprsel  = {2'd0, cur_l} << 1;   // regs[1] bit pair for this layer
+    // fbits chooses exactly four even/odd attribute positions. Express that
+    // mux directly, retaining LIVE regs[1]/regs[3] sampling at R_REQ for both
+    // ROM addressing and cache hits. No earlier flip snapshot is introduced.
+    wire [3:0] attr_xchoices={attr[0],attr[2],attr[4],attr[6]};
+    wire [3:0] attr_ychoices={attr[1],attr[3],attr[5],attr[7]};
+    wire       attr_flip = attr_xchoices[fbits];
+    // Each layer owns one pair in regs[1]. A four-way live mux exposes
+    // that exact domain rather than a general 16-bit variable index/add.
+    wire [3:0] layer_xflips={regs[1][6],regs[1][4],regs[1][2],regs[1][0]};
+    wire [3:0] layer_yflips={regs[1][7],regs[1][5],regs[1][3],regs[1][1]};
+    // The layer changes only before S_SETUP. Both VRAM handshakes then
+    // precede R_REQ, so prepare its index locally without sampling the LIVE
+    // flip registers earlier or adding a request/emission cycle. These two
+    // local FFs remove the layer counter's wide fanout from the cache mux.
+    (* preserve, dont_merge *) logic [1:0] flip_layer;
+    always_ff @(posedge clk) flip_layer<=cur_l;
+    // synthesis translate_off
+    always_ff @(posedge clk)
+        if(!reset && !line_start && st==S_RUN && rst==R_REQ && flip_layer!==cur_l)
+            $fatal(1,"Tile flip layer not settled at the public ROM/cache consumer");
+    // synthesis translate_on
     /* verilator lint_off UNUSEDSIGNAL */
     // NB: the shift is taken on the whole attribute word, not the low six
     // bits -- for every fbits setting except 0 the palette field pulls in
@@ -244,7 +283,7 @@ module k056832_tilemap #(
     wire [5:0] attr_col6 = (attr[5:0] & sm_palm1) | (attr_shifted[5:0] & sm_palm2);
     /* verilator lint_on UNUSEDSIGNAL */
     wire [3:0] attr_color = render_mystic ? attr_col6[4:1] : attr_col6[5:2];   // the game's 4bpp tile callback drops bits 1:0
-    wire attr_yflip=attr[flips4 + 4'd1] && (!render_family || regs[1][fliprsel+4'd1]);
+    wire attr_yflip=attr_ychoices[fbits] && (!render_family || layer_yflips[flip_layer]);
     wire [2:0] attr_fy=attr_yflip ? ~vy[2:0] : vy[2:0];
 
     wire [2:0] fx = flipx ? ~vx[2:0] : vx[2:0];
@@ -260,7 +299,9 @@ module k056832_tilemap #(
     // page: page regs[0x18] (bits {4:3,1:0}), word (layer << 11 >> 1) +
     // line*2 + 1 for line scroll, + (line >> 3)*16 + 1 for row scroll.
     wire  [3:0] smsel      = {2'd0, cur_l} << 1;
-    wire  [1:0] scrollmode = regs[5][smsel +: 2];
+    wire [1:0] scrollmode=({2{cur_layer_onehot[0]}}&regs[5][1:0])|
+        ({2{cur_layer_onehot[1]}}&regs[5][3:2])|({2{cur_layer_onehot[2]}}&regs[5][5:4])|
+        ({2{cur_layer_onehot[3]}}&regs[5][7:6]);
     // Pinned current K056832 uses XY for modes 1/3. Preserve the Gaia
     // historical interpretation; Mystic captures exercise mode 1 directly.
     wire xy_mode = (scrollmode == 2'd3) || (render_family && scrollmode == 2'd1);
@@ -269,9 +310,12 @@ module k056832_tilemap #(
     // or (line/8)*16+1 (mode 2)
     wire [11:0] old_ls_word = {cur_l, 10'd0}
                         + (scrollmode[1] ? {2'd0, line[8:3], 4'd1} : {2'd0, line, 1'b1});
-    wire [15:0] scroll_vram_addr = {scrollbank, render_metam ? m4_ls_word : old_ls_word};
+    wire [15:0] scroll_vram_addr = {scrollbank, page_native ? m4_ls_word : old_ls_word};
     logic [15:0] scroll_word;
-    wire  [15:0] scroll_reg = xy_mode ? regs[sx_i] : scroll_word;
+    wire [15:0] layer_scroll_x=({16{cur_layer_onehot[0]}}&regs[20])|
+        ({16{cur_layer_onehot[1]}}&regs[21])|({16{cur_layer_onehot[2]}}&regs[22])|
+        ({16{cur_layer_onehot[3]}}&regs[23]);
+    wire [15:0] scroll_reg=xy_mode ? layer_scroll_x : scroll_word;
     /* verilator lint_off UNUSEDSIGNAL */
     wire [4:0] sx_i = 5'd20 + {3'd0, cur_l};
     wire [4:0] sy_i = 5'd16 + {3'd0, cur_l};
@@ -280,37 +324,60 @@ module k056832_tilemap #(
     // Metam's flip correction and the legacy layer offset are mutually
     // exclusive: layer_offs_y is zero whenever flip_y can be set. Select the
     // correction before the live register adder, including parameter overrides.
-    wire signed [16:0] y_adjust=flip_y ? 17'($signed(corr_y)) :
-        -$signed({{7{layer_offs_y[9]}},layer_offs_y});
-    wire signed [16:0] scroll_y=$signed({regs[sy_i][15],regs[sy_i]})+y_adjust;
+    // Evaluate both live-register branches before the global flip select.
+    // No register snapshot/cycle is introduced: flip_y selects final results
+    // instead of traversing the carry-save and carry-propagating adders.
+    wire signed [16:0] y_adjust_n=-$signed({{7{layer_offs_y[9]}},layer_offs_y});
+    wire signed [16:0] y_adjust_f=17'($signed(corr_y));
+    wire signed [16:0] scroll_y_n=$signed({regs[sy_i][15],regs[sy_i]})+y_adjust_n;
+    wire signed [16:0] scroll_y_f=$signed({regs[sy_i][15],regs[sy_i]})+y_adjust_f;
     wire [11:0] wrap_x = ({10'd0, colspan} + 12'd1) << 9;
     wire [10:0] wrap_y = ({ 9'd0, rowspan} + 11'd1) << 8;
     /* verilator lint_on UNUSEDSIGNAL */
     wire [11:0] vx0 = scroll_reg[11:0] + layer_x_origin;
-    wire[8:0]ls_sum=scroll_y[8:0]+line_a;
+    // ls_n* is selected only with flip_y=0; ls_f2 only with flip_y=1.
+    wire[8:0]ls_sum=scroll_y_n[8:0]+line_a;
     wire[9:0]ls_n0={ls_sum,1'b1},ls_n2={ls_sum[8:3],3'd0,1'b1};
     wire[8:0]ls_f0v=9'd255-line_a;
     wire[9:0]ls_f0={ls_f0v,1'b1};
-    wire[9:0]ls_sum2={1'b0,line_a}+{7'd0,scroll_y[2:0]};
+    wire[9:0]ls_sum2={1'b0,line_a}+{7'd0,scroll_y_f[2:0]};
     wire[9:0]ls_f2=(10'd496-{ls_sum2[8:3],4'd0})|10'd1;
-    wire[8:0]ls_rho=scroll_y[8:0]-9'd1-line_a;
+    // Flipped multi-page scroll and page clipping must use the same origin.
+    // MAME8614f45f (R. Belmont): viewport-center correction is +14 for
+    // Martial (Y23..246), -2 for Metamorphic (Y15..238). Mask row-scroll
+    // below only after applying that correction. Single-page cases stay put.
+    wire[8:0]ls_rho=y_sum[8:0];
     wire[9:0]ls_fm0={ls_rho,1'b1},ls_fm2={ls_rho[8:3],3'd0,1'b1};
     wire[9:0]ls_idx=flip_y ? (rowspan!=0 ? (scrollmode[1] ? ls_fm2 : ls_fm0) : (scrollmode[1] ? ls_f2 : ls_f0)) : (scrollmode[1] ? ls_n2 : ls_n0);
     wire[11:0]m4_ls_word={cur_l,10'd0}+{2'd0,ls_idx};
     // Only low11bits reach the page mask. Compress the three operands before
     // propagating carry: the late layer mux must not traverse scrollY and
-    // raster adders in series. Complement implements -line-1 exactly modulo
-    // 2048; the separate low-byte flip expression remains modulo256.
+    // raster adders in series. The flipped page origin adds E-256 to
+    // -line_a-1 (E=visible top+bottom+1). The separate per-page low-byte
+    // flip expression stays unchanged, modulo256.
     function automatic [10:0] sum_y3(input logic [10:0] a,b,c);
         logic [10:0] saved_sum,saved_carry;
         saved_sum=a^b^c;
         saved_carry=((a&b)|(a&c)|(b&c))<<1;
         return saved_sum+saved_carry;
     endfunction
+    // Keep the late raster operand out of the first reduction. Fold the
+    // viewport origin into carry-save logic instead of placing another
+    // carry-propagating subtraction between the raster mux and final adder.
+    function automatic [10:0] sum_y4(input logic [10:0] a,b,c,d);
+        logic [10:0] first_sum,first_carry,final_sum,final_carry;
+        first_sum=a^b^d;
+        first_carry=((a&b)|(a&d)|(b&d))<<1;
+        final_sum=first_sum^first_carry^c;
+        final_carry=((first_sum&first_carry)|(first_sum&c)|(first_carry&c))<<1;
+        return final_sum+final_carry;
+    endfunction
     wire [10:0] y_register=regs[sy_i][10:0];
-    wire [10:0] raster_y=flip_y ? ~{2'd0,line_a} : {2'd0,line_a};
-    wire [10:0] y_sum=sum_y3(y_register,y_adjust[10:0],raster_y);
-    wire [7:0] u_f=8'(sum_y3(y_register,y_adjust[10:0],11'd253-{2'd0,line_a}));
+    wire [10:0] y_sum_n=sum_y3(y_register,y_adjust_n[10:0],{2'd0,line_a});
+    wire [10:0] y_sum_f=sum_y4(y_register,y_adjust_f[10:0],~{2'd0,line_a},
+                              render_martial ? 11'd14 : 11'd2046);
+    wire [10:0] y_sum=flip_y ? y_sum_f : y_sum_n;
+    wire [7:0] u_f=8'(sum_y3(y_register,y_adjust_f[10:0],(render_martial ? 11'd269 : 11'd253)-{2'd0,line_a}));
     wire [10:0] vy0=flip_y ? {1'b0,y_sum[9:8],u_f} : y_sum;
 
     // pixels the group at fvx contributes: to the end of its tile, or of the line
@@ -343,13 +410,13 @@ module k056832_tilemap #(
         if (reset) begin
             last_mix<=2'd0;row_cache_valid<='0;row_cache_replace<=3'd0;
             st <= S_IDLE; busy <= 1'b0; bank <= 1'b0;
-            rom_req <= 1'b0; vram_req <= 1'b0; unsupported <= 1'b0; cur_l <= 2'd0;
+            rom_req <= 1'b0; vram_req <= 1'b0; unsupported <= 1'b0; cur_l<=2'd0;cur_layer_onehot<=4'b0001;
             vst <= V_IDLE; rst <= R_IDLE; e_busy <= 1'b0; v_done <= 1'b0;
         end else if (line_start && st != S_IDLE) begin
             // the previous line overran its budget: abandon it and start this
             // one, as the hardware would -- whatever was drawn is what shows
             bank <= ~bank; busy <= 1'b1;
-            rom_req <= 1'b0; vram_req <= 1'b0; cur_l <= 2'd0; st <= S_SETUP;
+            rom_req <= 1'b0; vram_req <= 1'b0; cur_l<=2'd0;cur_layer_onehot<=4'b0001; st <= S_SETUP;
             vst <= V_IDLE; rst <= R_IDLE; e_busy <= 1'b0; v_done <= 1'b0;
         end else begin
             case (st)
@@ -358,9 +425,9 @@ module k056832_tilemap #(
                     if (line_start) begin
                         bank  <= ~bank;
                         busy  <= 1'b1;
-                        cur_l <= 2'd0;
+                        cur_l<=2'd0;cur_layer_onehot<=4'b0001;
                         st    <= S_SETUP;
-                        if (render_metam ? regs[0][4] : flip_global) unsupported <= 1'b1;
+                        if (page_native ? regs[0][4] : flip_global) unsupported <= 1'b1;
                     end
                 end
 
@@ -417,20 +484,22 @@ module k056832_tilemap #(
 
                     // ---- R: tile ROM row
                     case (rst)
-                        R_IDLE: if (v_to_r) begin attr <= attr_v; code <= code_v; npx_r <= npx_v; rst <= R_REQ; end
+                        R_IDLE: if (v_to_r) begin
+                            attr <= attr_v; code <= code_v; npx_r <= npx_v; rst <= R_REQ;
+                        end
                         R_REQ: begin
-                            flipx_r  <= regs[1][fliprsel] & attr_flip;
+                            flipx_r  <= layer_xflips[flip_layer] & attr_flip;
                             color_r  <= colorbase[cur_l] | {4'd0, attr_color};
                             if (render_violent && attr[1:0]!=2'd0) last_mix<=attr[1:0];
                             category_r <= render_violent ? attr[1:0] : render_mystic ? attr[3:2] : 2'd0;
                             rom_addr <= {code, 3'd0} + {16'd0, attr_fy};
-                            if((render_violent || render_metam) && (|row_cache_hits)) begin
+                            if((render_violent || render_metam || render_martial) && (|row_cache_hits)) begin
                                 rowdata_r<=row_cache_selected;fifth_r<=row_cache_selected_fifth;
                                 rom_req<=1'b0;rst<=R_HOLD;
                             end else begin rom_req<=1'b1;rst<=R_WAIT;end
                         end
                         R_WAIT: if (rom_ack) begin
-                            if(render_violent || render_metam) begin
+                            if(render_violent || render_metam || render_martial) begin
                                 row_cache_valid[row_cache_replace]<=1'b1;
                                 row_cache_tag[row_cache_replace]<=rom_addr;
                                 row_cache_data[row_cache_replace]<=rom_q;
@@ -462,7 +531,7 @@ module k056832_tilemap #(
                     // ---- the layer is done when every stage has drained
                     if (layer_done) begin
                         if (cur_l == 2'd3) begin st <= S_IDLE; busy <= 1'b0; end
-                        else begin cur_l <= cur_l + 2'd1; st <= S_SETUP; end
+                        else begin cur_l<=cur_l+2'd1;cur_layer_onehot<={cur_layer_onehot[2:0],cur_layer_onehot[3]}; st <= S_SETUP; end
                     end
                 end
                 default: st <= S_IDLE;

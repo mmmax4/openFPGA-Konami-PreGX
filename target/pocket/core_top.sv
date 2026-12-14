@@ -950,7 +950,7 @@ module core_top
     wire        mem_ready;
     wire host_loaded_s;
     synch_3 sync_loaded(nv_loaded, host_loaded_s, clk_sys);
-    wire violent_profile, mystic_profile, metam_profile, rom_identified, rom_valid, rom_begin;
+    wire violent_profile, mystic_profile, metam_profile, martial_profile, rom_identified, rom_valid, rom_begin;
     // APF family game changes reload the complete RBF. Clock selection is made
     // once the original ROM prefix is known, while machine/video remain reset.
     logic [7:0] clock_settle = 8'd0;
@@ -958,13 +958,11 @@ module core_top
     // Release takes256 stable clocks; abort/lock loss still clears immediately
     // on its sampled system edge, just as clearing the old counter did.
     (* preserve *) logic profile_clock_ready = 1'b0;
+    wire clock_profile_eligible=pll_locked_sys && rom_identified && !rom_begin;
+    (* keep *) wire [7:0] clock_settle_unmasked=(&clock_settle) ? 8'hff : clock_settle+8'd1;
     always_ff @(posedge clk_sys) begin
-        if (!pll_locked_sys || !rom_identified || rom_begin) begin
-            clock_settle <= 8'd0;profile_clock_ready <= 1'b0;
-        end else begin
-            if (!(&clock_settle)) clock_settle <= clock_settle + 8'd1;
-            profile_clock_ready <= &clock_settle;
-        end
+        clock_settle<=clock_settle_unmasked & {8{clock_profile_eligible}};
+        profile_clock_ready<=(&clock_settle) && clock_profile_eligible;
     end
     // All four private-candidate profiles now have their board consumers connected.
     // Physical Metamorphic behavior remains pending the private Pocket test.
@@ -1004,7 +1002,7 @@ module core_top
 
     pregx_rom_profile rom_profile (
         .clk(clk_sys),.dl_we(dl_we),.dl_addr(dl_addr),.dl_data(dl_data),
-        .violent(violent_profile), .mystic(mystic_profile),.metam(metam_profile),.identified(rom_identified),.valid(rom_valid),.begin_image(rom_begin)
+        .martial(martial_profile),.violent(violent_profile), .mystic(mystic_profile),.metam(metam_profile),.identified(rom_identified),.valid(rom_valid),.begin_image(rom_begin)
     );
 
     //! Controls, active low as the board reads them (docs/hardware.md section 8):
@@ -1018,7 +1016,7 @@ module core_top
     wire [15:0] mystic_p12,mystic_p34;
     wire [7:0] mystic_in0;
     pregx_inputs cabinet (
-        .metam(metam_profile),.violent(violent_profile), .mystic(mystic_profile),
+        .metam(metam_profile),.martial(martial_profile),.violent(violent_profile), .mystic(mystic_profile),
         .p1_keys({p1_start,p1_select,p1_btn_r1,p1_btn_l1,p1_btn_y,p1_btn_x,p1_btn_b,p1_btn_a}),
         .p2_keys({p2_start,p2_select,p2_btn_r1,p2_btn_l1,p2_btn_y,p2_btn_x,p2_btn_b,p2_btn_a}),
         .p1_dirs({p1_down|j1_down,p1_up|j1_up,p1_right|j1_right,p1_left|j1_left}),
@@ -1066,7 +1064,7 @@ module core_top
     gaia_mem u_mem (
         .metam(metam_profile),.lvc_req(lvc_req),.lvc_addr(lvc_addr),.lvc_ack(lvc_ack),.lvc_q(lvc_q),
         .road_req(road_req),.road_we(road_we),.road_addr(road_addr),.road_be(road_be),.road_wdata(road_wdata),.road_ack(road_ack),.road_q(road_q),
-        .violent(violent_profile), .mystic(mystic_profile), .test_mask(memory_test_mask), .tile_fifth(tile_fifth), .spr_fifth(spr_fifth),
+        .martial(martial_profile),.violent(violent_profile), .mystic(mystic_profile), .test_mask(memory_test_mask), .tile_fifth(tile_fifth), .spr_fifth(spr_fifth),
         .clk(clk_sys), .clk_sdram(clk_sdram), .init(mem_init), .ready(mem_ready),
         .rd_late(ga_rd_late), .burst_slow(ga_burst_slow), .ps_slow(ga_ps_slow), .sram_slow(ga_sram_slow), .sram_slow_wr(ga_sram_slow_wr),
         .test_start(test_start), .test_run(test_run), .test_done(test_done), .test_ok(test_ok), .test_stable(test_stable),
@@ -1111,7 +1109,7 @@ module core_top
     gaia_core #(.HEXDIR("../rtl/data"),.MYSTIC_INTRO_COMPAT(INTRO_COMPAT_BUILD)) ga (
         .metam(metam_profile),.lvc_req(lvc_req),.lvc_addr(lvc_addr),.lvc_ack(lvc_ack),.lvc_q(lvc_q),
         .road_req(road_req),.road_we(road_we),.road_addr(road_addr),.road_be(road_be),.road_wdata(road_wdata),.road_ack(road_ack),.road_q(road_q),
-        .violent(violent_profile), .mystic(mystic_profile), .mystic_p12(mystic_p12), .mystic_p34(mystic_p34), .mystic_in0(mystic_in0),
+        .martial(martial_profile),.violent(violent_profile), .mystic(mystic_profile), .mystic_p12(mystic_p12), .mystic_p34(mystic_p34), .mystic_in0(mystic_in0),
         .tile_fifth(tile_fifth), .spr_fifth(spr_fifth),
         .clk(clk_sys), .reset(ga_reset), .pause(pause_core), .pix_sync(pix_sync), .vid_reset(~pll_locked_sys | ~profile_clock_ready),
         .prog_req(prog_req), .prog_addr(prog_addr), .prog_ack(prog_ack), .prog_q(prog_q),
@@ -1134,7 +1132,7 @@ module core_top
 
     //! Preserve Gaia modes0/1 and Mystic modes2/3; Mystic Fill screen uses4.
     wire [1:0] aspect_sel = mod_sw0[2:1];
-    assign video_preset = violent_profile ? (aspect_sel==2'd2 ? 3'd7 : aspect_sel==2'd1 ? 3'd6 : 3'd5) : ((mystic_profile || metam_profile) && aspect_sel == 2'd2) ? 3'd4
+    assign video_preset = (violent_profile || martial_profile) ? (aspect_sel==2'd2 ? 3'd7 : aspect_sel==2'd1 ? 3'd6 : 3'd5) : ((mystic_profile || metam_profile) && aspect_sel == 2'd2) ? 3'd4
                          : {1'b0,(mystic_profile || metam_profile),(aspect_sel == 2'd1)};
 
     //! ------------------------------------------------------------------

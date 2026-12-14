@@ -1,0 +1,50 @@
+{
+  "source": "Analogue Pocket, Martial Champion EAB on the M5P07 bitstream",
+  "method": "Preserved IHDR and pixel scanlines. Recompressed PNG data and removed trailing data.",
+  "images": [
+    {
+      "image": "martial-champion-title.png",
+      "caption": "Martial Champion EAB title screen",
+      "size": [
+        384,
+        224
+      ],
+      "source_sha256": "9034e378bf2fdd8e8a8363eba411368901559291e5639cb9abd27ba1cd8e9898",
+      "export_sha256": "5198dbd052061243cc36f73c85ddca7e0f1517300b022a3a1fc9bb06ff7ec0bf",
+      "scanlines_sha256": "1ded93e21158f8abef083d0fbfc6cdfbda5793dfe3ac3b680be874fd092f3f1c"
+    },
+    {
+      "image": "martial-champion-lanterns.png",
+      "caption": "Rachel and Jin in the lantern stage",
+      "size": [
+        384,
+        224
+      ],
+      "source_sha256": "dd1f07c501773c97fb127670dc4ff127a544f171fb4c5fd0d61cadcc6e713215",
+      "export_sha256": "aeba8f2051c2465c20f038c924f2e16c88f1267c4ea4fcd248b97d9dd0e0b100",
+      "scanlines_sha256": "787a557ba8265417f0345d49ae6cbf232cc1657af4b1a6ffec066b26429d87e1"
+    },
+    {
+      "image": "martial-champion-jin.png",
+      "caption": "Jin and Rachel fighting in Japan",
+      "size": [
+        384,
+        224
+      ],
+      "source_sha256": "d227d8cec8a0c3343e8a6b7e3adf00f603e94249be13cf9e4bc63133792e92ce",
+      "export_sha256": "5759adbe0c8f4c76e2063ca0cd154e143e9cde8b883663cdaa7ac7dac9cf40b1",
+      "scanlines_sha256": "f316febc6e2045b5c93715723cfd91c1b1ed4b053f1618cf085022de1010cae7"
+    },
+    {
+      "image": "martial-champion-africa.png",
+      "caption": "Rachel’s Shadow Attack in Africa",
+      "size": [
+        384,
+        224
+      ],
+      "source_sha256": "d807cade672368962d1e02e5a9b907949444840a1ef875698144a8bf7cd86bbe",
+      "export_sha256": "9dd5b51a6fda06864979d97f832a31f6f31fcc9f516eb720ddaef56b33a82010",
+      "scanlines_sha256": "3f1168b38f3dfb48826da7365b1a556e914bdaac49b8ab321cf40bd2cc33520c"
+    }
+  ]
+}

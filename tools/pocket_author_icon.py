@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Convert RGB8 noninterlaced PNG into the SDK's 36x36 Pocket author icon.
-Box averaging, luminance threshold 48; 16-bit little-endian brightness,
-rotated 90 degrees counterclockwise. No external image library required.
+Box-averaged luminance in the low byte, with a zero high byte, stored
+90 degrees counterclockwise. No external image library required.
 """
 import argparse, struct, zlib
 from pathlib import Path
@@ -45,13 +45,14 @@ def convert(source):
             values=[(299*rows[yy][3*xx]+587*rows[yy][3*xx+1]+114*rows[yy][3*xx+2])//1000
                     for yy in range(y*h//36,(y+1)*h//36)
                     for xx in range(x*w//36,(x+1)*w//36)]
-            out.append(255 if sum(values)>=48*len(values) else 0)
+            out.append((sum(values) + len(values)//2)//len(values))
         upright.append(out)
-    icon=b''.join(struct.pack('<H',upright[x][35-y]<<8) for y in range(36) for x in range(36))
-    preview=SIGNATURE+chunk(b'IHDR',struct.pack('>IIBBBBB',36,36,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(b''.join(b'\0'+bytes(v for p in row for v in (p,p,p)) for row in upright),9))+chunk(b'IEND',b'')
-    assert len(icon)==2592 and set(icon[0::2])=={0}
-    # Recover upright orientation through the inverse storage rotation.
-    assert all(struct.unpack_from('<H',icon,2*((35-x)*36+y))[0]>>8==upright[y][x] for y in range(36) for x in range(36))
+    icon=b''.join(struct.pack('<H',upright[x][35-y]) for y in range(36) for x in range(36))
+    preview_rows=b''.join(b'\0'+bytes(255-p for p in row for _ in range(3)) for row in upright)
+    preview=SIGNATURE+chunk(b'IHDR',struct.pack('>IIBBBBB',36,36,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(preview_rows,9))+chunk(b'IEND',b'')
+    assert len(icon)==2592 and set(icon[1::2])=={0}
+    # Match the Library's rotate-right and inverted preview.
+    assert all(255-icon[2*((35-x)*36+y)]==preview_rows[y*109+1+3*x] for y in range(36) for x in range(36))
     return icon,preview
 if __name__=='__main__':
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('source',type=Path);ap.add_argument('icon',type=Path);ap.add_argument('--preview',type=Path);a=ap.parse_args()

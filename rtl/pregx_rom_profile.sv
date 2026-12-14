@@ -1,5 +1,5 @@
 // Private original-image identity, without adding headers or patching ROMs.
-// CRC constants bind exact host SHA-verified M1b/M2/M3/M4 memory images.
+// CRC constants bind exact host SHA-verified M1b/M2/M3/M4/M5 memory images.
 // Early profile after byte255 precedes every profile-dependent image region;
 // valid remains low until an ordered complete image and its CRC are accepted.
 `default_nettype none
@@ -11,6 +11,7 @@ module pregx_rom_profile (
     output logic        violent,
     output logic        mystic,
     output logic        metam,
+    output logic        martial,
     output logic        identified,
     output logic        valid,
     output logic        begin_image
@@ -29,11 +30,14 @@ module pregx_rom_profile (
     logic [31:0] crc;
     logic [24:0] next_addr;
     initial begin
-        violent=1'b0; mystic=1'b0; metam=1'b0; identified=1'b0; valid=1'b0;
+        violent=1'b0; mystic=1'b0; metam=1'b0; martial=1'b0; identified=1'b0; valid=1'b0;
         we_d=1'b0; ordered=1'b0; crc=32'hffffffff; next_addr=25'd0;
     end
     wire byte_we = dl_we && !we_d;
-    assign begin_image = byte_we && dl_addr == 25'd0;
+    // Separate the wide address decode from the late loader byte strobe.
+    // Accepted-byte and first-prefix pulse edges remain identical.
+    (* keep *) wire image_address_zero = dl_addr == 25'd0;
+    assign begin_image = byte_we && image_address_zero;
     function automatic logic [31:0] advance(input logic [31:0] c, input logic [7:0] d);
         logic [31:0] v;
         v = c ^ {24'd0,d};
@@ -70,19 +74,22 @@ module pregx_rom_profile (
                 if (dl_addr != next_addr) ordered <= 1'b0;
                 if (ordered && dl_addr == next_addr) begin
                     if (dl_addr == 25'd255) begin
-                        identified <= (crc_matches(crc,dl_data,crc_preimage(~GAIA_PREFIX))) || (crc_matches(crc,dl_data,crc_preimage(~MYSTIC_PREFIX))) || (crc_matches(crc,dl_data,crc_preimage(~32'he59535d0))) || (crc_matches(crc,dl_data,crc_preimage(~METAM_PREFIX)));
+                        identified <= (crc_matches(crc,dl_data,crc_preimage(~GAIA_PREFIX))) || (crc_matches(crc,dl_data,crc_preimage(~MYSTIC_PREFIX))) || (crc_matches(crc,dl_data,crc_preimage(~32'he59535d0))) || (crc_matches(crc,dl_data,crc_preimage(~METAM_PREFIX))) || crc_matches(crc,dl_data,crc_preimage(~32'hc51cf3c7));
+                        martial <= crc_matches(crc,dl_data,crc_preimage(~32'hc51cf3c7));
                         metam <= crc_matches(crc,dl_data,crc_preimage(~METAM_PREFIX));
                         violent <= (crc_matches(crc,dl_data,crc_preimage(~32'he59535d0)));
                         if (crc_matches(crc,dl_data,crc_preimage(~32'he59535d0))) mystic<=1'b0;
                         else if (crc_matches(crc,dl_data,crc_preimage(~MYSTIC_PREFIX))) mystic <= 1'b1;
                         else if (crc_matches(crc,dl_data,crc_preimage(~GAIA_PREFIX))) mystic <= 1'b0;
                         else if (crc_matches(crc,dl_data,crc_preimage(~METAM_PREFIX))) mystic <= 1'b0;
+                        else if (crc_matches(crc,dl_data,crc_preimage(~32'hc51cf3c7))) mystic <= 1'b0;
                     end
                     valid <= identified &&
+                        ((martial && !metam && !violent && !mystic && dl_addr==25'h12c007f && crc_matches(crc,dl_data,crc_preimage(~32'hf4ba249e))) || (!martial &&
                         ((!metam && !violent && !mystic && dl_addr == GAIA_LAST && crc_matches(crc,dl_data,crc_preimage(~GAIA_CRC))) ||
                          (!metam && !violent && mystic && dl_addr == MYSTIC_LAST && crc_matches(crc,dl_data,crc_preimage(~MYSTIC_CRC))) ||
                          (!metam && violent && dl_addr == 25'h124007f && crc_matches(crc,dl_data,crc_preimage(~32'h14849de9))) ||
-                         (metam && !violent && !mystic && dl_addr == METAM_LAST && crc_matches(crc,dl_data,crc_preimage(~METAM_CRC))));
+                         (metam && !violent && !mystic && dl_addr == METAM_LAST && crc_matches(crc,dl_data,crc_preimage(~METAM_CRC))))));
                 end
             end
         end

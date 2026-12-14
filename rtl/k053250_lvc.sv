@@ -171,6 +171,10 @@ module k053250_lvc #(
     typedef enum logic [3:0] { M_IDLE, M_DMA, M_LAT, M_TBL0, M_TBL, M_ROW,
         M_EXT_REQ,M_EXT_WAIT,M_EXT_STORE } m_t;
     m_t  m;
+    // This state has just two entry edges. Keep their early state/counter
+    // predicate independent of the late reset; outer reset remains dominant.
+    (* keep *) wire table_enter_raw=swap_c &&
+        ((m==M_LAT && cnt==12'd2048) || (m==M_EXT_STORE && cnt==12'd2047));
     logic r4b1_q, dma_pend, dma_lim, lat_pend, row_pend;
     logic [8:0] row_line;
     wire        r4b1 = regs[4][1];
@@ -227,8 +231,15 @@ module k053250_lvc #(
     function automatic logic [11:0] line_base(input logic [2:0] b);
         return {1'b0,b,8'd0}+{2'd0,b,7'd0};
     endfunction
-    wire [11:0] lb_write_addr=RUN_AHEAD ? line_base(active_row[2:0])+{3'd0,lb_wa} : {2'd0,bank,lb_wa};
-    wire [11:0] lb_read_addr=RUN_AHEAD ? line_base(COMPOSITOR_READ ? need_row[2:0] : display_row[2:0])+{3'd0,px} : {2'd0,~bank,px};
+    function automatic logic [11:0] line_address(input logic [2:0] b,input logic [8:0] p);
+        logic [4:0] a,c,d;
+        // 384*b+p: low seven bits never carry into the bank base. A
+        // carry-save reduction leaves one five-bit carry after lookahead.
+        a={b,1'b0};c={2'd0,b};d={3'd0,p[8:7]};
+        return {((a^c^d)+(((a&c)|(a&d)|(c&d))<<1)),p[6:0]};
+    endfunction
+    wire [11:0] lb_write_addr=RUN_AHEAD ? line_address(active_row[2:0],lb_wa) : {2'd0,bank,lb_wa};
+    wire [11:0] lb_read_addr=RUN_AHEAD ? line_address(COMPOSITOR_READ ? need_row[2:0] : display_row[2:0],px) : {2'd0,~bank,px};
     assign line_we=lb_we;assign line_wa=lb_write_addr;assign line_ra=lb_read_addr;assign line_wdata=lb_wd;
     generate
     if(EXTERNAL_VIDEO)begin: external_lines
@@ -248,7 +259,8 @@ module k053250_lvc #(
     // ------------------------------------------------------------ row working state
     typedef enum logic [4:0] {
         R_E0, R_W0, R_W1, R_W2, R_W3, R_PRM,
-        R_U0, R_U1, R_U2, R_UA, R_UB, R_UC, R_UD, R_UE, R_UF, R_UG, R_FD, R_FW
+        R_U0, R_U1, R_U2, R_UA, R_UB, R_UC, R_UD, R_UE, R_UF, R_UG, R_FD, R_FW,
+        R_SCROLL
     } r_t;
     r_t  r;
     logic [8:0]  ry;                 // absolute row
@@ -264,6 +276,7 @@ module k053250_lvc #(
     logic signed [19:0] n_scroll;
     logic [15:0] n_zoom; logic [10:0] n_base; logic [4:0] n_color;
     logic [15:0] w0, w1, w2;
+    logic signed [15:0] scroll_word;
 
     logic signed [19:0] e_scroll, e_pos, e_a;
     logic signed [19:0] column_second_pos;
@@ -307,6 +320,15 @@ module k053250_lvc #(
     function automatic logic [3:0] nib_of(input logic [63:0] g, input logic [3:0] j);
         return g[63 - {j, 2'b00} -: 4];
     endfunction
+
+    // Payloads are consumed only with lb_we, or after the R_UE index
+    // capture. Keep reset/cancellation on validity/FSM, not on these data
+    // enables. The old R_FW/R_UE capture edges remain identical at use.
+    always_ff @(posedge clk) begin
+        lb_wd <= {u_color,u_pen};
+        lb_wa <= ux;
+        e_sel <= e_nib[3:0];
+    end
 
     always_ff @(posedge clk) begin
         dw_we <= 1'b0; fw_we <= 1'b0; ct_we <= 1'b0; gc_we <= 1'b0; lb_we <= 1'b0;
@@ -389,7 +411,7 @@ module k053250_lvc #(
                     cnt <= cnt + 12'd1;
                     if (cnt < 12'd2048) begin fw_we <= 1'b1; fw_a <= cnt[10:0]; end
                     if (cnt == 12'd2048) begin
-                        m <= swap_c ? M_TBL0 : M_IDLE;
+                        m <= table_enter_raw ? M_TBL0 : M_IDLE;
                         tc <= 9'd0; tph <= 3'd0;
                         if(!swap_c)begin ahead_ready<=1'b1;next_row<=9'd0;display_row<=-10'sd1;end
                     end
@@ -404,7 +426,7 @@ module k053250_lvc #(
                 end
                 M_EXT_STORE: begin
                     if(cnt==12'd2047)begin
-                        snapshot_active<=1'b0;m<=swap_c ? M_TBL0 : M_IDLE;
+                        snapshot_active<=1'b0;m<=table_enter_raw ? M_TBL0 : M_IDLE;
                         tc<=9'd0;tph<=3'd0;
                         if(!swap_c)begin ahead_ready<=1'b1;next_row<=9'd0;display_row<=-10'sd1;end
                     end else begin cnt<=cnt+12'd1;m<=M_EXT_REQ;end
@@ -424,11 +446,11 @@ module k053250_lvc #(
                         3'd2: begin fr_a <= {t_entry, 2'd2}; w0 <= fr_q; tph <= 3'd3; end
                         3'd3: begin fr_a <= {t_entry, 2'd3}; w1 <= fr_q; tph <= 3'd4; end
                         3'd4: begin w2 <= fr_q; tph <= 3'd5; end
-                        3'd5: begin : tbl_scroll
+                        3'd5: begin scroll_word <= $signed(fr_q); tph <= 3'd6; end
+                        3'd6: begin : tbl_scroll
                             logic signed [19:0] sc;
-                            // fr_q = the scroll word
-                            sc = 20'($signed(fr_q)) +
-                                ((wrap500_c && $signed(fr_q)>=16'sh0500) ? tcorr_wrap : tcorr);
+                            sc = 20'(scroll_word) +
+                                ((wrap500_c && scroll_word>=16'sh0500) ? tcorr_wrap : tcorr);
                             if (clip_c) sc = {10'd0, sc[9:0] & (dsth_c - 10'd1)};
                             ct_we <= 1'b1; ct_wa <= tc;
                             ct_wd <= { !(w0 == 16'hffff) && !(w0[7:0] == 8'd0 && w1 == 16'd0),
@@ -456,11 +478,11 @@ module k053250_lvc #(
                         R_W1: begin fr_a <= {n_entry, 2'd2}; w0 <= fr_q; r <= R_W2; end
                         R_W2: begin fr_a <= {n_entry, 2'd3}; w1 <= fr_q; r <= R_W3; end
                         R_W3: begin w2 <= fr_q; r <= R_PRM; end
-                        R_PRM: begin : prm
+                        R_PRM: begin scroll_word <= $signed(fr_q); r <= R_SCROLL; end
+                        R_SCROLL: begin : prm
                             logic signed [19:0] sc;
-                            // fr_q = the scroll word
-                            sc = 20'($signed(fr_q));
-                            if (wrap500_c && $signed(fr_q) >= 16'sh0500) sc = sc - 20'sd2048;
+                            sc = 20'(scroll_word);
+                            if (wrap500_c && scroll_word >= 16'sh0500) sc = sc - 20'sd2048;
                             sc = sc + (fx_c ? -msx : msx);
                             n_scroll <= sc; n_zoom <= w2; n_base <= w1[10:0]; n_color <= w0[4:0];
                             n_skip <= (w0 == 16'hffff) || (w0[7:0] == 8'd0 && w1 == 16'd0);
@@ -491,6 +513,11 @@ module k053250_lvc #(
                         R_U2: begin : column_begin
                             logic signed [19:0] k0,k1;
                             logic try_second;
+                            // Invalid units write zero on this same edge.
+                            // Valid units cannot commit until cache/ROM has
+                            // replaced this payload; remove RAM/clip validity
+                            // from its data enable without moving any cycle.
+                            u_pen<=4'd0;
                             k0=$signed(ctab_q[51:32])+pos_s;
                             k1=$signed(ctab_q[51:32])+column_second_pos;
                             // Negative or >=2048 clipped coordinates cannot
@@ -504,7 +531,7 @@ module k053250_lvc #(
                             e_flip <= fy_c;
                             if(!ctab_q[52] || (clip_c && !try_second &&
                                 (k0[19] || k0[18:11]!=8'd0))) begin
-                                u_pen<=4'd0;r<=R_FW;
+                                r<=R_FW;
                             end else r <= R_UC;
                         end
 
@@ -544,7 +571,7 @@ module k053250_lvc #(
                         end
                         // the group: cache read
                         R_UE: begin
-                            e_grp <= e_nib[18:4]; e_sel <= e_nib[3:0];
+                            e_grp <= e_nib[18:4];
                             if (!e_ok) begin
                                 if (pass) begin pass <= 1'b0; e_a<=u_scroll+pos_s; r <= R_UC; end
                                 else begin u_pen <= 4'd0; r <= R_FW; end
@@ -569,7 +596,7 @@ module k053250_lvc #(
                         end
                         // write the pixel, next unit
                         R_FW: begin
-                            lb_we <= 1'b1; lb_wa <= ux; lb_wd <= {u_color, u_pen};
+                            lb_we <= 1'b1;
                             if (ux == 9'(VIS_W - 1))begin
                                 m<=M_IDLE;
                                 if(RUN_AHEAD)begin row_done_pending<=1'b1;next_row<=next_row+9'd1;end

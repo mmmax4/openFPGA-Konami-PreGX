@@ -39,3 +39,16 @@ Raw RBF: `d070e465f893c315263b0b686d4e9c7f71242470ac45e40708a57eef09fccf58`.
 Pocket RBF: `6f4616f68726b71b4c2afbba121b1166c9990eafceb500e6c4dd45146bbabe16`.
 Release metadata and four-game banner do not require a new fit. The newly
 restored banner's physical appearance is not separately observed.
+
+## 0.5.0
+
+The bitstream matches the Pocket-tested M5P07 FPGA image from `m5-p07-fit15r1`.
+Martial Champion EAB was played on Pocket. Continue, Jin's lanterns and the blue
+Shadow Attack transparency were observed. Egypt still showed a missing
+horizontal band in the blue effect. Africa passed the reported retest. Mystic
+Warriors was also tested on the same core. Earlier evidence for Gaiapolis,
+Violent Storm and Metamorphic Force applies to the releases recorded above.
+
+The release packaging updates the metadata and author graphic. The corrected
+icon has been decoded in software using the catalog's pixel layout and awaits
+an on-device check.

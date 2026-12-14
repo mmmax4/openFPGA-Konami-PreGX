@@ -23,13 +23,15 @@ def inputs():
     paths.extend(ROOT / name for name in ('scripts/build.sh', 'scripts/build_manifest.py',
                                          'scripts/report_sdram_timing.tcl', 'scripts/run_fit_gate.py',
                                          'scripts/read_sdram_fit.py', 'scripts/qualify_fit.py',
-                                         'scripts/timing_summary.py'))
+                                         'scripts/timing_summary.py','scripts/collect_m5_fit_review.py',
+                                         'scripts/run_m5_frontend.py','scripts/run_m5_persistent_job.py',
+                                         'scripts/report_constraint_collections.tcl','scripts/report_cen_controls.tcl'))
     return {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(paths)}
 
 now = datetime.now(timezone.utc).isoformat()
 if sys.argv[1] == 'begin':
     mode = sys.argv[2]
-    if mode not in ('compile', 'map', 'sta', 'audit-sdram'):
+    if mode not in ('compile', 'elab', 'map', 'sta', 'audit-sdram'):
         raise SystemExit('unknown Quartus stage')
     data = {'started_utc': now, 'build_mode': mode,
             'command': ['bash', 'scripts/build.sh', mode],

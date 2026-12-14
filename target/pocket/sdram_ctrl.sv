@@ -122,6 +122,19 @@ module sdram_ctrl #(
     // interval, and the interval itself is unchanged.
     logic        refresh_due;
     logic  [2:0] cur;            // client being served
+    (* preserve, dont_merge *) logic [NCLI-1:0] cur_onehot; // same grant edge as cur
+    logic [24:1] cur_address;
+    always_comb begin
+        cur_address='0;
+        for(int i=0;i<NCLI;i++)cur_address|=c_addr[i]&{24{cur_onehot[i]}};
+    end
+    // Only S_ARB consumes this payload; every entrance follows a grant.
+    // Keep all request->grant and grant->pins paths honestly single-cycle.
+    // synthesis translate_off
+    always_ff @(posedge clk)
+        if(!init && state==S_ARB && (cur_onehot !== (NCLI'(1)<<cur) || cur_address !== c_addr[cur]))
+            $fatal(1,"SDRAM accepted grant/address lost alignment");
+    // synthesis translate_on
     logic  [9:1] cur_col;
     logic        cur_we;
     logic [15:0] cur_wdata;
@@ -259,6 +272,8 @@ module sdram_ctrl #(
                 end
                 else if (any_req) begin
                     cur       <= pick;
+                    for(int i=0;i<NCLI;i++)
+                        cur_onehot[i] <= pick==3'(i) && c_req[i] && !c_ack[i];
                     last      <= pick;
                     b_yield   <= 1'b0;
                     state     <= S_ARB;
@@ -269,7 +284,11 @@ module sdram_ctrl #(
                 // clock need not be in SDRAM_A's cone (refresh_due -> SDRAM_A[10]
                 // missed setup by 0.07 ns on one placement). If the refresh does
                 // win, the row is simply loaded again when the burst reopens.
-                if (b_start && b_active) begin
+                // S_IDLE && b_start already implies b_active: all paths
+                // clearing active pass a wait/startup state before IDLE.
+                // Keep the live guard on CMD_ACTIVE/abort/state transitions;
+                // only unused-on-NOP row payload sheds that redundant enable.
+                if (b_start) begin
                     SDRAM_A  <= b_next[22:10];
                     SDRAM_BA <= b_next[24:23];
                 end
@@ -279,12 +298,12 @@ module sdram_ctrl #(
             // Grant: the winner is now a register, so the client address mux
             // and the ACTIVE command are one clock clear of the request scan.
             S_ARB: begin
-                cur_col   <= c_addr[cur][9:1];
+                cur_col   <= cur_address[9:1];
                 cur_we    <= c_we[cur];
                 cur_wdata <= c_wdata[cur];
                 cur_be    <= c_be[cur];
-                SDRAM_A   <= c_addr[cur][22:10];
-                SDRAM_BA  <= c_addr[cur][24:23];
+                SDRAM_A   <= cur_address[22:10];
+                SDRAM_BA  <= cur_address[24:23];
                 command   <= CMD_ACTIVE;
                 state     <= S_OPEN1;
             end

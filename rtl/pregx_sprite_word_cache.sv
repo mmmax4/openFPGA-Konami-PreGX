@@ -10,9 +10,12 @@ module pregx_sprite_word_cache (
     output wire [10:0] ram_addr,
     input wire [15:0] ram_q,
     output wire ready,
-    output wire [15:0] words [7]
+    output wire [15:0] words [7],
+    output wire unit_zoom
 );
     (* ramstyle = "logic" *) logic [15:0] data [7];
+    (* preserve, dont_merge *) logic y_unit,x_unit,same_zoom;
+    assign unit_zoom=y_unit && (same_zoom || x_unit);
     logic [7:0] ent;
     logic [3:0] issued;
     logic fetching, complete, response_valid;
@@ -44,6 +47,12 @@ module pregx_sprite_word_cache (
             end
             if (response_valid) begin
                 data[response_word] <= ram_q;
+                case(response_word)
+                    3'd0:same_zoom<=ram_q[14];
+                    3'd4:y_unit<=ram_q[9:0]==10'h40;
+                    3'd5:x_unit<=ram_q[9:0]==10'h40;
+                    default:;
+                endcase
                 if (response_word == 3'd6) begin fetching <= 1'b0; complete <= 1'b1; end
             end
         end

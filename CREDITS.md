@@ -19,3 +19,6 @@
 Original notices remain in the source files. The project is an independent
 port and is not affiliated with or endorsed by Konami or Analogue. Game names,
 characters and artwork remain the property of their respective owners.
+
+- **jlrh / konami-fpga** — Martial Champion video implementation reference.
+- **MAME, David Haywood and R. Belmont** — hardware and original ROM declarations for Martial Champion.
