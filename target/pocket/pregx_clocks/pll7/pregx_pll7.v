@@ -28,6 +28,9 @@ module  pregx_pll7(
 	// interface 'outclk6'
 	output wire outclk_6,
 
+	// interface 'outclk7'
+	output wire outclk_7,
+
 	// interface 'locked'
 	output wire locked
 );
@@ -36,7 +39,7 @@ module  pregx_pll7(
 		.fractional_vco_multiplier("true"),
 		.reference_clock_frequency("74.25 MHz"),
 		.operation_mode("direct"),
-		.number_of_clocks(7),
+		.number_of_clocks(8),
 		.output_clock_frequency0("96.000000 MHz"),
 		.phase_shift0("0 ps"),
 		.duty_cycle0(50),
@@ -58,8 +61,8 @@ module  pregx_pll7(
 		.output_clock_frequency6("6.000000 MHz"),
 		.phase_shift6("46875 ps"),
 		.duty_cycle6(50),
-		.output_clock_frequency7("0 MHz"),
-		.phase_shift7("0 ps"),
+		.output_clock_frequency7("96.000000 MHz"),
+		.phase_shift7("8333 ps"),
 		.duty_cycle7(50),
 		.output_clock_frequency8("0 MHz"),
 		.phase_shift8("0 ps"),
@@ -95,7 +98,7 @@ module  pregx_pll7(
 		.pll_subtype("General")
 	) altera_pll_i (
 		.rst	(rst),
-		.outclk	({outclk_6, outclk_5, outclk_4, outclk_3, outclk_2, outclk_1, outclk_0}),
+		.outclk	({outclk_7, outclk_6, outclk_5, outclk_4, outclk_3, outclk_2, outclk_1, outclk_0}),
 		.locked	(locked),
 		.fboutclk	( ),
 		.fbclk	(1'b0),

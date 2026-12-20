@@ -22,7 +22,7 @@ module gaia_core #(
     input  logic        reset,              // the machine
     input  logic        violent,
     input logic metam,
-    input logic martial,
+    input logic martial, maulers,
     output logic lvc_req,output logic[14:0]lvc_addr,
     input logic lvc_ack,input logic[63:0]lvc_q,
     output logic road_req,road_we,output logic[13:0]road_addr,
@@ -141,10 +141,13 @@ module gaia_core #(
     logic cen_16m, cen_8m, cen_48k;
     // Static profile selection settles under the Pocket reset guard. Keep
     // dynamic reset, prestart and line_start on their original cycle.
-    (* preserve, dont_merge *) logic roz_disabled;
-    always_ff @(posedge clk) roz_disabled <= mystic || violent || metam || martial;
+    (* preserve, dont_merge *) logic roz_disabled, family_stream;
+    always_ff @(posedge clk) begin
+        roz_disabled <= mystic || violent || metam || martial;
+        family_stream <= mystic || violent || metam || martial || maulers;
+    end
 
-    clk_enables u_cen (.clk(clk), .reset(vid_reset), .pix_sync(pix_sync), .mystic(mystic || metam), .cen_pix(cen_pix), .cen_16m(cen_16m), .cen_8m(cen_8m), .cen_48k(cen_48k));
+    clk_enables u_cen (.clk(clk), .reset(vid_reset), .pix_sync(pix_sync), .mystic(mystic || metam || maulers), .cen_pix(cen_pix), .cen_16m(cen_16m), .cen_8m(cen_8m), .cen_48k(cen_48k));
 
     // ------------------------------------------------------------ timing
     logic        line_start, prestart, px_valid, vblank_rise, scanline_start;
@@ -152,7 +155,7 @@ module gaia_core #(
     logic  [8:0] render_line, px, hcount, vcount;
     gaia_video #(.REGISTERED_FAMILY(1)) u_vid (
         .family_registered(roz_disabled),
-        .martial(martial),.metam(metam),.violent(violent), .mystic(mystic), .scanline_start(scanline_start),
+        .martial(martial),.maulers(maulers),.metam(metam),.violent(violent), .mystic(mystic), .scanline_start(scanline_start),
         .clk(clk), .reset(vid_reset), .cen_pix(cen_pix),
         .line_start(line_start), .render_line(render_line), .prestart(prestart),
         .renderers_busy(renderers_busy), .overrun(dbg_overrun), .overrun_src(dbg_overrun_src),
@@ -166,6 +169,9 @@ module gaia_core #(
     logic  [7:0] k55regs [48], k46regs [8];
     logic        roz_enable;
     logic  [1:0] roz_rombank;
+    logic        roz_line_req, roz_line_ack;
+    logic [10:0] roz_line_addr;
+    logic [15:0] roz_line_data;
     logic [15:0] vram_raddr, sram_q;
     logic        tvr_req, tvr_ack, vc_req, vc_we, vc_ack;
     logic [15:0] vc_addr, vc_wdata;
@@ -204,7 +210,7 @@ module gaia_core #(
 
     gaia_main #(.HEXDIR(HEXDIR), .STEP_COST_BUS(STEP_COST_BUS), .STEP_COST_INT(STEP_COST_INT)) u_main (
         .clk(clk), .reset(reset), .pause(pause), .cen_16m(cen_16m),
-        .martial(martial),.martial_dma_enable(martial_dma_enable),.metam(metam),.lvc_cpu_stall(!road_ready || road_dma_busy),
+        .martial(martial),.maulers(maulers),.martial_dma_enable(martial_dma_enable),.metam(metam),.lvc_cpu_stall(!road_ready || road_dma_busy),
         .lvc_req(lc_req),.lvc_we(lc_we),.lvc_addr(lc_addr),.lvc_be(lc_be),.lvc_wdata(lc_wdata),.lvc_ack(lc_ack),.lvc_q(lc_q),
         .k50regs(k50regs),.lvc_rom_req(clrom_req),.lvc_rom_addr(clrom_addr),.lvc_rom_ack(clrom_ack),.lvc_rom_q(lvc_q),
         .violent(violent), .mystic(mystic), .raster_start(scanline_start), .raster_line(vcount),
@@ -215,7 +221,8 @@ module gaia_core #(
         .chr_req(cchr_req), .chr_addr(cchr_addr), .chr_ack(cchr_ack), .chr_q(chr_q),
         .trom_req(ctrom_req), .trom_addr(ctrom_addr), .trom_ack(ctrom_ack), .trom_q(tile_q),
         .srom_req(csrom_req), .srom_addr(csrom_addr), .srom_ack(csrom_ack), .srom_q(spr_q),
-        .vblank_rise(ol_done),          // the vblank interrupt, once the sprite list is built (~1 line in)
+        .vblank_rise(maulers ? vblank_rise : ol_done),
+        .roz_line_req(roz_line_req),.roz_line_addr(roz_line_addr),.roz_line_ack(roz_line_ack),.roz_line_data(roz_line_data),
         .in0_p1(in0_p1), .in1(in1), .p2(p2),
         .eep_di(eep_di), .eep_cs(eep_cs), .eep_clk(eep_clk), .eep_do(eep_do), .eep_ready(eep_ready),
         .snd_wr(snd_wr), .snd_rd(snd_rd), .snd_off(snd_off), .snd_wdata(snd_wdata), .snd_rdata(snd_rdata),
@@ -252,7 +259,7 @@ module gaia_core #(
 
     logic [15:0] mix_l, mix_r;
     gaia_sound #(.HEXDIR(HEXDIR)) u_snd (
-        .martial(martial),.metam(metam),.violent(violent), .mystic(mystic),
+        .martial(martial),.maulers(maulers),.metam(metam),.violent(violent), .mystic(mystic),
         // ROM handshakes, delayed writes and the current PCM render drain on
         // clk; only CPU progression and new sample/timer ticks are suspended.
         .clk(clk), .reset(reset), .cen_8m(cen_8m && !pause), .cen_48k(cen_48k && !pause),
@@ -272,7 +279,11 @@ module gaia_core #(
     logic [7:0] tm_colorbase [4];
     always_comb for (int l = 0; l < 4; l++) tm_colorbase[l] = {k55regs[23 + l][3:0], 4'd0};
     wire [7:0] roz_palbase   = k55regs[28];
-    wire [7:0] spr_colorbase = (violent || metam) ? {k55regs[27][3:0],4'd0} : (mystic || martial) ? {k55regs[27][2:0],5'd0} : {1'b0,k55regs[27][2:0],4'd0};
+    // Maulers decodes the GX object palette index at granularity 8 before
+    // the drawer combines its low five attribute bits and its 5bpp pen.
+    wire [7:0] spr_colorbase = maulers ? {1'b0,k55regs[27][3:0],3'd0} :
+                              (violent || metam) ? {k55regs[27][3:0],4'd0} :
+                              (mystic || martial) ? {k55regs[27][2:0],5'd0} : {1'b0,k55regs[27][2:0],4'd0};
     wire [7:0] objset1       = k46regs[5];
     wire [15:0] opset        = k47regs[6];
     wire [15:0] k46offx      = {k46regs[0], k46regs[1]};
@@ -327,7 +338,7 @@ module gaia_core #(
     always_ff @(posedge clk) begin
         early_tile_start<=1'b0;
         if(vid_reset) early_tile_line<='0;
-        else if(scanline_start && roz_disabled && vcount>=(martial ? 9'd21 : metam ? 9'd15 : 9'd14) && vcount<=(martial ? 9'd246 : metam ? 9'd240 : 9'd239)) begin
+        else if(scanline_start && family_stream && vcount>=(martial ? 9'd21 : (metam || maulers) ? 9'd15 : 9'd14) && vcount<=(martial ? 9'd246 : (metam || maulers) ? 9'd240 : 9'd239)) begin
             early_tile_start<=1'b1;early_tile_line<=vcount+(martial ? 9'd9 : 9'd2);
         end
     end
@@ -342,7 +353,7 @@ module gaia_core #(
     logic [18:0] rtile_addr;
     logic [19:0] rspr_addr;
 
-    assign renderers_busy  = {tm_busy, metam ? lvc_row_busy : roz_busy, dr_busy | (roz_disabled && compositor_busy)};
+    assign renderers_busy  = {tm_busy, metam ? lvc_row_busy : roz_busy, dr_busy | (family_stream && compositor_busy)};
     assign dbg_roz_en = roz_enable;
     always_comb begin
         for (int i = 0; i < 8; i++)  dbg_rozctrl[i*16 +: 16] = rozctrl[i];
@@ -398,10 +409,11 @@ module gaia_core #(
         if (!reset && (mystic || violent)) begin
             if(mystic_copy_trigger) copy_start <= 1'b1;
         end else if (!reset && cen_pix) begin
-            if ((!martial || martial_dma_enable) && vcount == (martial ? 9'd247 : metam ? 9'd255 : 9'(OBJ_BUILD_LINE)) && hcount == 9'd0 && build_armed) begin
+            if ((!martial || martial_dma_enable) && (!maulers || objset1[4]) &&
+                vcount == (martial ? 9'd247 : metam ? 9'd255 : maulers ? 9'd241 : 9'(OBJ_BUILD_LINE)) && hcount == 9'd0 && build_armed) begin
                 copy_start <= 1'b1; build_armed <= 1'b0;
             end
-            if (vcount != (martial ? 9'd247 : metam ? 9'd255 : 9'(OBJ_BUILD_LINE))) build_armed <= 1'b1;
+            if (vcount != (martial ? 9'd247 : metam ? 9'd255 : maulers ? 9'd241 : 9'(OBJ_BUILD_LINE))) build_armed <= 1'b1;
         end
     end
 
@@ -419,13 +431,13 @@ module gaia_core #(
 
     k056832_tilemap u_tm (
         .line_nonempty(tm_nonempty), .last_mix(tm_last_mix),
-        .martial(martial),.metam(metam),.violent(violent), .mystic(mystic), .rom_fifth(tile_fifth), .category(tm_category),
-        .clk(clk), .reset(reset), .line_start(roz_disabled ? early_tile_start : line_start),
-        .line(roz_disabled ? early_tile_line : render_line), .busy(tm_busy),
+        .martial(martial),.maulers(maulers),.metam(metam),.violent(violent), .mystic(mystic), .rom_fifth(tile_fifth), .category(tm_category),
+        .clk(clk), .reset(reset), .line_start(family_stream ? early_tile_start : line_start),
+        .line(family_stream ? early_tile_line : render_line), .busy(tm_busy),
         .regs(k56regs), .colorbase(tm_colorbase),
         .vram_req(tvr_req), .vram_addr(vram_raddr), .vram_ack(tvr_ack), .vram_q(vram_q),
         .rom_req(rtile_req), .rom_addr(rtile_addr), .rom_ack(rtile_ack), .rom_q(tile_q),
-        .px(roz_disabled ? compositor_tile_x : px), .pix(tm_pen), .opaque(tm_opq), .unsupported(tm_unsup)
+        .px(family_stream ? compositor_tile_x : px), .pix(tm_pen), .opaque(tm_opq), .unsupported(tm_unsup)
     );
     ram_arb2 #(.AW(16), .DW(16)) u_vram_arb (
         .clk(clk), .reset(reset),
@@ -475,6 +487,8 @@ module gaia_core #(
         .group_we(group_we),.group_wa(group_wa),.group_ra(group_ra),.group_wdata(group_wdata),.group_q(group_q),
         .line_we(road_line_we),.line_wa(road_line_wa),.line_ra(road_line_ra),.line_wdata(road_line_wdata),.line_q(road_line_q));
     k053936_roz #(.EXTERNAL_RAM(1'b1)) u_roz (
+        .maulers(maulers),.line_ram_req(roz_line_req),.line_ram_addr(roz_line_addr),
+        .line_ram_ack(roz_line_ack),.line_ram_data(roz_line_data),
         .cache_we(aux_cache_we),.cache_wa(aux_cache_wa),.cache_ra(aux_cache_ra),
         .cache_wdata(aux_cache_wdata),.cache_q(aux_cache_q),
         .line_we(aux_line_we),.line_wa(aux_line_wa),.line_ra(aux_line_ra),
@@ -483,7 +497,7 @@ module gaia_core #(
         .ctrl(rozctrl), .clip(rozclip), .roz_enable(roz_enable), .palbase(roz_palbase),
         .map_req(rmap_req), .map_addr(rmap_addr), .map_ack(rmap_ack), .map_q(map_q),
         .blk_req(rblk_req), .blk_addr(rblk_addr), .blk_wr(rblk_wr), .blk_idx(blk_idx), .blk_data(blk_data), .blk_ack(rblk_ack),
-        .px(px), .pix(roz_pen), .opaque(roz_opq), .unsupported(roz_unsup)
+        .px(maulers ? compositor_tile_x : px), .pix(roz_pen), .opaque(roz_opq), .unsupported(roz_unsup)
     );
     rom_arb2 #(.AW(20), .DW(16)) u_map_arb (
         .clk(clk), .reset(reset),
@@ -516,12 +530,16 @@ module gaia_core #(
     logic [5:0]  cblk_row;
     logic [15:0] cblk_word;
     logic        cblk_run;
-    assign cblk_addr = {2'b00, cchr_addr[20:7]};
+    assign cblk_addr = maulers ? {2'b00,cchr_addr[20:8],cchr_addr[3]} : {2'b00,cchr_addr[20:7]};
     always_ff @(posedge clk) begin
         cchr_ack <= 1'b0;
         if (reset) begin cblk_req <= 1'b0; cblk_run <= 1'b0; end
         else if (!cblk_run) begin
-            if (cchr_req && !cchr_ack) begin cblk_req <= 1'b1; cblk_row <= {cchr_addr[2:1], cchr_addr[6:3]}; cblk_run <= 1'b1; end
+            if (cchr_req && !cchr_ack) begin
+                cblk_req <= 1'b1;
+                cblk_row <= maulers ? {cchr_addr[2:0],cchr_addr[7:5]} : {cchr_addr[2:1],cchr_addr[6:3]};
+                cblk_run <= 1'b1;
+            end
         end else begin
             if (cblk_wr && blk_idx == cblk_row) cblk_word <= blk_data;
             if (cblk_ack) begin cblk_req <= 1'b0; cblk_run <= 1'b0; cchr_ack <= 1'b1; end
@@ -535,8 +553,8 @@ module gaia_core #(
     k053247_objlist #(.INTRO_COMPAT(MYSTIC_INTRO_COMPAT)) u_ol (
         .martial_internal_priority(|k55regs[19][7:4]),.martial_priority(k55regs[15]),
         .intro_postportrait(mystic && k55regs[13]==8'h50 && k55regs[14]==8'h90),
-        .martial(martial),.metam(metam),.violent(violent), .mystic(mystic),
-        .stream_enable(roz_disabled),.shdprisel(k55regs[41][5:0]),
+        .martial(martial),.maulers(maulers),.metam(metam),.violent(violent), .mystic(mystic),
+        .stream_enable(family_stream),.shdprisel(k55regs[41][5:0]),
         .clk(clk), .reset(reset), .start(obj_build), .done(ol_done), .busy(ol_busy),
         .opset(opset), .objset1(objset1), .shadowon(shadowon), .shdpri(shdpri), .k46_offy(render_k46offy),
         .zoom_addr(ol_zoom_addr), .zoom_q(zoom_q), .yr_addr(yr_addr), .yr_q(yr_q), .yr_geometry_key(yr_geometry_key),
@@ -548,7 +566,7 @@ module gaia_core #(
         .clk(clk), .zoom_addr(zoom_addr), .zoom_q(zoom_q), .recip_addr(recip_addr), .recip_q(recip_q)
     );
     k053247_draw u_dr (
-        .martial(martial),.metam(metam),.violent(violent), .mystic(mystic), .rom_fifth(spr_fifth), .out_effect(spr_effect),
+        .martial(martial),.maulers(maulers),.metam(metam),.violent(violent), .mystic(mystic), .rom_fifth(spr_fifth), .out_effect(spr_effect),
         .stream_enable(1'b1),.order_valid(stream_order_valid),.order_priority(stream_order_priority),
         .order_deferred(stream_order_deferred),.order_ready(stream_order_ready),
         .fragment_valid(stream_valid),.fragment_ready(stream_ready),.fragment_x(stream_x),
@@ -587,7 +605,9 @@ module gaia_core #(
     // pulse directly: qualifying it again puts the static profile decode in
     // the RGB ready -> tile/road RAM read-lookahead path.
     pregx_mystic_compositor u_mystic_rgb(
-        .clk(clk),.reset(reset || !roz_disabled),.martial(martial),.metam(metam),.road_pen(lvc_pen),.road_opaque(lvc_opq),.road_ready(!lvc_row_busy),.violent(violent),.line_start(line_start),
+        .clk(clk),.reset(reset || !family_stream),.martial(martial),.maulers(maulers),.metam(metam),
+        .road_pen(maulers ? roz_pen[10:0] : lvc_pen),.road_opaque(maulers ? roz_opq : lvc_opq),
+        .road_ready(maulers ? !roz_busy : !lvc_row_busy),.roz_enable(roz_enable),.violent(violent),.line_start(line_start),
         .k55regs(k55regs),.k38regs(k38regs),
         .alpha1(alpha_level(2'd1)),.alpha2(alpha_level(2'd2)),.alpha3(alpha_level(2'd3)),
         .sprite_busy(dr_busy),.order_valid(stream_order_valid),.order_priority(stream_order_priority),
@@ -599,8 +619,8 @@ module gaia_core #(
         .tile_x(compositor_tile_x),.tile_pen(tm_pen),.tile_opaque(tm_opq),.tile_nonempty(tm_nonempty),.tile_category(tm_category), .last_mix(tm_last_mix),
         .palette_addr(mystic_pal_addr),.palette_q(pal_q),.scan_x(px),.rgb(mystic_rgb),.busy(compositor_busy)
     );
-    assign pal_raddr=roz_disabled ? mystic_pal_addr : legacy_pal_addr;
-    assign rgb=roz_disabled ? mystic_rgb : legacy_rgb;
+    assign pal_raddr=family_stream ? mystic_pal_addr : legacy_pal_addr;
+    assign rgb=family_stream ? mystic_rgb : legacy_rgb;
 
     // K054321 master volume, 2^((v - 40) / 10) as Q4.12 from the table, and
     // the active bits gating the channels; saturated to 16 bits

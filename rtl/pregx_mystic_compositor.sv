@@ -5,8 +5,9 @@
 `default_nettype none
 module pregx_mystic_compositor (
     input logic clk, reset, line_start,
-    input logic violent,metam,martial,
+    input logic violent,metam,martial,maulers,
     input logic[10:0]road_pen,input logic road_opaque,road_ready,
+    input logic roz_enable,
     input logic [1:0] last_mix,
     input logic [7:0] k55regs[48],
     input logic [15:0] k38regs[16],
@@ -68,6 +69,7 @@ module pregx_mystic_compositor (
     logic[7:0]road_control;
     always_comb case(road_mix)1:road_control=k38regs[13][7:0];2:road_control=k38regs[14][15:8];3:road_control=k38regs[14][7:0];default:road_control=0;endcase
     wire road_hide=k55regs[35]!=8'hff && road_mix!=0 && road_control[4:0]==5'd31;
+    logic [9:0] roz_level;
     logic [2:0] layer;
     logic [8:0] x;
     logic have_tile;
@@ -113,6 +115,9 @@ module pregx_mystic_compositor (
     wire paint_before = have_tile && (!sprite_busy ||
         (order_valid && header_before) ||
         (martial && early_order_live && !order_valid && early_before));
+    // Only the active sprite consumes fragment_ready. During its pixel
+    // state it is busy and cannot also be presenting a new order header.
+    wire fragment_tile_first=martial && have_tile && early_order_live && early_before;
     logic rgb_busy, rgb_ready, sprite_rgb_ready, tile_stream_ready;
     logic finish_pending;
     logic early_prime_done, early_order_live, early_deferred;
@@ -192,27 +197,31 @@ module pregx_mystic_compositor (
     // Each tile run starts after !rgb_busy, visits X=0..width-1 once,
     // and drains completely before another layer/object. No in-flight X can
     // equal the next X. Keep the generic hazard comparator out of the tile
-    // RAM lookahead path while retaining its actual admission check.
+    // RAM lookahead and tile admission paths. Keep the generic check in
+    // simulation to catch changes to this scheduling contract.
     wire advance_tile = tile_stream_ready;
     // synthesis translate_off
     always_ff @(posedge clk)
         if(!reset && !line_start && state==TILE_RUN && advance_tile && !rgb_ready)
             $fatal(1,"Bounded unique-X tile stream violated RGB readiness");
+    always_ff @(posedge clk)
+        if(!reset && !line_start && state==TILE_RUN && !advance_tile)
+            $fatal(1,"Tile read-ahead requires an unstalled run");
     // synthesis translate_on
     always_comb begin
         // Reading the next x on the current accepted edge maintains a one-
         // fragment/clock stream through the real registered tile line RAM.
         tile_x=x;
-        if(state==TILE_RUN && advance_tile && x<(wide_tiles ? 9'd383 : 9'd287)) tile_x=x+9'd1;
-        rgb_valid=fragment_valid && sprite_enable && state==OBJECTS && (!martial || !paint_before);
+        if(state==TILE_RUN && x<(wide_tiles ? 9'd383 : 9'd287)) tile_x=x+9'd1;
+        rgb_valid=fragment_valid && sprite_enable && state==OBJECTS && !fragment_tile_first;
         rgb_x=fragment_x;rgb_pen=fragment_pen[10:0];rgb_level=fragment_level;
-        rgb_brightness=metam ? current_brightness : object_brightness;
+        rgb_brightness=(metam || maulers) ? current_brightness : object_brightness;
         rgb_tile=1'b0;rgb_top=fragment_pri;rgb_shadow=fragment_shadow;
         rgb_table=fragment_table;rgb_condition=fragment_condition;
         rgb_z=fragment_z;rgb_pri=fragment_pri;
         if(state==TILE_RUN) begin
             rgb_valid=tile_accept;rgb_x=x;rgb_pen=layer==3'd4 ? road_pen : tile_pen[layer[1:0]][10:0];
-            rgb_level=layer==3'd4 ? 10'd255 : tile_level;rgb_tile=1'b1;
+            rgb_level=layer==3'd4 ? (maulers ? roz_level : 10'd255) : tile_level;rgb_tile=1'b1;
             rgb_brightness=layer==3'd4 ? current_brightness : tile_brightness[layer[1:0]];
             rgb_top=shadow_on[layer] ? priorities[layer] : 8'hff;
             rgb_shadow=1'b0;rgb_table=2'd0;rgb_condition=2'd3;
@@ -224,7 +233,7 @@ module pregx_mystic_compositor (
         order_ready=(martial && state==CLEAR && !early_prime_done) ||
                     (state==OBJECTS && !rgb_busy &&
                      (!have_tile || (sprite_busy && !header_before)));
-        fragment_ready=state==OBJECTS && (!martial || !paint_before) && (!sprite_enable || sprite_rgb_ready);
+        fragment_ready=state==OBJECTS && !fragment_tile_first && (!sprite_enable || sprite_rgb_ready);
         // Martial's final RAMwrite has already retired when rgb_busy
         // falls. Expose true quiescence without an extra FSM idle bubble.
         busy=state!=IDLE && !(martial && state==OBJECTS && !sprite_busy &&
@@ -232,7 +241,7 @@ module pregx_mystic_compositor (
     end
     logic [8:0] shadow_delta[9];
     always_comb for(int c=0;c<9;c++) shadow_delta[c]=k38regs[c+2][8:0];
-    pregx_rgb_line accumulator(
+    pregx_rgb_line #(.COMPOSITOR_STREAMS(1'b1)) accumulator(
         .clk(clk),.reset(reset),.violent(violent || martial),.line_start(line_start),
         .martial(martial),.finish(rgb_finish),.fragment_foreground(rgb_foreground),
         .fragment_mix(rgb_mix),.fragment_source(rgb_source),
@@ -252,7 +261,7 @@ module pregx_mystic_compositor (
         if(reset) begin state<=IDLE;done_tiles<='0;x<='0;layer<='0;finish_pending<=1'b0;early_prime_done<=1'b0;early_order_live<=1'b0;early_priority<='0;early_deferred<=1'b0;end
         else if(line_start) begin
             state<=CLEAR;done_tiles<='0;x<='0;finish_pending<=martial;early_prime_done<=1'b0;early_order_live<=1'b0;
-            enables<={metam && k55regs[45][5] && !road_hide,k55regs[45][3:0]} & {5{k38regs[15][0]}};
+            enables<={(metam || (maulers && roz_enable)) && k55regs[45][5] && !road_hide,k55regs[45][3:0]} & {5{k38regs[15][0]}};
             sprite_enable<=k55regs[45][4] && k38regs[15][0];
             priorities[0]<=k55regs[7];priorities[1]<=k55regs[10];
             priorities[2]<=k55regs[13];priorities[3]<=k55regs[14];priorities[4]<=k55regs[16];
@@ -266,6 +275,7 @@ module pregx_mystic_compositor (
             levels[1]<=martial ? martial_tile_alpha(k38regs[13][7:0]) : alpha1;
             levels[2]<=martial ? martial_tile_alpha(k38regs[14][15:8]) : alpha2;
             levels[3]<=martial ? martial_tile_alpha(k38regs[14][7:0]) : alpha3;
+            roz_level<=k55regs[35]==8'hff ? 10'd255 : martial_tile_alpha(road_control);
             for(int l=0;l<4;l++)
                 tile_brightness[l]<=brightness_factor(k55regs[42][2*l+:2]);
             object_brightness<=brightness_factor(k55regs[44][0] ? k55regs[43][1:0] : 2'd0);
@@ -291,7 +301,7 @@ module pregx_mystic_compositor (
                         seed_brightness[g]<=tile_brightness[2*g];
                     end
                 end
-                if(!rgb_busy) begin enables<=enables & (metam ? 5'h1f : {1'b0,tile_nonempty});state<=MASK_WAIT;end
+                if(!rgb_busy) begin enables<=enables & (metam ? 5'h1f : {maulers,tile_nonempty});state<=MASK_WAIT;end
             end
             MASK_WAIT: begin
                 if(seed_valid[1] && (!seed_valid[0] || seed_priority[1]<seed_priority[0]))
@@ -300,7 +310,9 @@ module pregx_mystic_compositor (
                 state<=SELECT_WAIT;
             end
             OBJECTS: begin
-                if(paint_before && !rgb_busy && (next_tile!=3'd4 || road_ready)) begin layer<=next_tile;x<='0;state<=TILE_PRIME;end
+                layer<=next_tile;
+                x<='0;
+                if(paint_before && !rgb_busy && (next_tile!=3'd4 || road_ready)) state<=TILE_PRIME;
                 else if(!sprite_busy && !have_tile && !rgb_busy && !finish_pending) state<=IDLE;
             end
             TILE_PRIME: begin

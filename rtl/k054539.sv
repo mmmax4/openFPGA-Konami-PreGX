@@ -40,6 +40,7 @@ module k054539 #(
     input  logic        reset,
     input  logic        cen_48k,        // one pulse per output sample
     input  logic        gain_vio,
+    input  logic        gain_maulers,
     input logic gain_metam,
     input logic gain_martial,
     input  logic        gain_alt,       // stable board profile, changed under reset
@@ -300,7 +301,8 @@ module k054539 #(
     logic signed [15:0] ch_val [8], ch_pval [8];
 
     logic  [2:0] ch;
-    wire [15:0] channel_gain = gain_martial ? GAIN_Q14_MARTIAL[ch] : gain_metam ? GAIN_Q14_METAM[ch] : gain_vio ? GAIN_Q14_VIO[ch] : gain_alt ? GAIN_Q14_ALT[ch] : GAIN_Q14[ch];
+    wire [15:0] channel_gain = gain_martial ? GAIN_Q14_MARTIAL[ch] : gain_metam ? GAIN_Q14_METAM[ch] :
+        (gain_vio || gain_maulers) ? GAIN_Q14_VIO[ch] : gain_alt ? GAIN_Q14_ALT[ch] : GAIN_Q14[ch];
     logic [12:0] reverb_pos;
     logic signed [31:0] lval, rval;
     logic [23:0] delta, cur_pos, loop_pos;

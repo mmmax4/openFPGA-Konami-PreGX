@@ -39,7 +39,7 @@ module gaia_main #(
     input  logic        violent,       // EAC profile, stable through reset/run
     input  logic        mystic,        // stable profile from reset to unload
     input  logic        metam,
-    input  logic        martial,
+    input  logic        martial, maulers,
     output wire martial_dma_enable,
     input  logic        lvc_cpu_stall,
     output logic        lvc_req,lvc_we,
@@ -125,6 +125,10 @@ module gaia_main #(
     output logic [15:0] rozclip  [2],
     output logic        roz_enable,
     output logic  [1:0] roz_rombank,
+    input  logic        roz_line_req,
+    input  logic [10:0] roz_line_addr,
+    output logic        roz_line_ack,
+    output logic [15:0] roz_line_data,
     output logic  [7:0] k46regs  [8],
     output logic [15:0] k47regs  [8],
 
@@ -154,11 +158,13 @@ module gaia_main #(
 );
     // Runtime profile is held through the full reset/reload window. Track it
     // continuously, including reset, and keep the high-fanout decoders local.
-    (* preserve, dont_merge *) logic board_mystic, board_violent, board_metam, board_martial, board_rng, board_readback;
+    (* preserve, dont_merge *) logic board_mystic, board_violent, board_metam, board_martial, board_maulers, board_rng, board_readback;
     always_ff @(posedge clk) begin
         board_mystic <= mystic; board_violent <= violent;board_metam<=metam;board_martial<=martial;board_rng<=violent||metam;
         board_readback <= mystic || violent || metam || martial;
+        board_maulers <= maulers;
     end
+    wire board_protection = board_violent || board_martial || board_maulers;
 
     logic trom_req_g, srom_req_g;
     logic [18:0] trom_addr_g;
@@ -185,7 +191,7 @@ module gaia_main #(
             $fatal(1,"Concurrent profile readback producers");
     // synthesis translate_on
     mystic_rom_readback u_rb (
-        .clk(clk), .reset(reset), .martial(board_martial),.violent(board_violent), .metam(board_metam), .req(rb_req), .sprite(rb_sprite),
+        .clk(clk), .reset(reset), .martial(board_martial),.maulers(board_maulers),.violent(board_violent), .metam(board_metam), .req(rb_req), .sprite(rb_sprite),
         .offset(A[13:1]), .tile_bank({k56regs[27],k56regs[26]}),
         .tile_plane5(k56regsb[2][3]), .sprite_word({k46regs[6],k46regs[7],k46regs[4]}),
         .ack(rb_ack), .data(rb_data), .out_of_range(dbg_rb_oob),
@@ -245,7 +251,7 @@ module gaia_main #(
 
     // K055550 masters the same decoded memory ports while the CPU is held.
     logic k550_busy, k550_go, k550_we, k550_done;
-    logic k550_owned, k550_owned_d;
+    logic k550_owned, cpu_bus_free;
     logic [23:1] k550_a;
     logic [1:0] k550_be;
     logic [15:0] k550_wd, k550_q, k550_rd;
@@ -255,8 +261,13 @@ module gaia_main #(
     // the engine waits two clocks before m_go. Keep CPU held through the
     // final ownership cycle so its address is restored before the next step.
     always_ff @(posedge clk) begin
-        if (reset || !(board_violent || board_martial)) begin k550_owned <= 1'b0; k550_owned_d <= 1'b0; end
-        else begin k550_owned <= k550_busy; k550_owned_d <= k550_owned; end
+        if (reset || !board_protection) begin
+            k550_owned <= 1'b0;
+            cpu_bus_free <= 1'b1;
+        end else begin
+            k550_owned <= k550_busy;
+            cpu_bus_free <= !k550_busy && !k550_owned;
+        end
     end
     // Register the shared bus before decode. Both masters already supply a
     // settling interval: CPU step_gap and engine S_A1/S_A2. The extra release
@@ -276,7 +287,7 @@ module gaia_main #(
     // CPU step_gap and the engine S_A1/S_A2 interval already settle that bus.
     // This moves decode before A, without adding a write/ACK cycle.
     pregx_mmio_targets mmio_targets(
-        .clk(clk),.martial(board_martial),.mystic(board_mystic),.violent(board_violent),.metam(board_metam),.a(shared_a),
+        .clk(clk),.martial(board_martial),.maulers(board_maulers),.mystic(board_mystic),.violent(board_violent),.metam(board_metam),.a(shared_a),
         .k55(mmio_k55),.k56(mmio_k56),.k56b(mmio_k56b),
         .k000(mmio_k000),.local_other(mmio_local_other),.vram(mmio_vram),
         .board(mmio_board),.lvc_ram(sel_lvc_ram),.lvc_reg(sel_lvc_reg),.lvc_rom(sel_lvc_rom)
@@ -361,8 +372,6 @@ module gaia_main #(
     logic [15:0] sram_cpu_q;
     logic [15:0] sshadow [32768];
     logic [15:0] sshadow_q;
-    // ROZ line RAM
-    logic [15:0] rozli [2048];
     logic [15:0] rozli_q;
     // K053252 bytes (kept so reads return what was written)
     logic  [7:0] k252 [16];
@@ -395,7 +404,6 @@ module gaia_main #(
         sram_cpu_q  <= sram[spr_word];
         sshadow_q   <= sshadow[A[15:1]];
         sram_q      <= sram[sram_raddr];
-        rozli_q     <= rozli[A[11:1]];
     end
     // xRGB888 across the two words: word0 = 00RR, word1 = GGBB
     assign pal_q = {pal_rd_q[0][7:0], pal_rd_q[1]};
@@ -417,6 +425,7 @@ module gaia_main #(
     logic [15:0] rd_mux;
     logic [7:0]  rb_hi;
     logic [15:0] in1_word;
+    wire [21:0] maulers_chr_byte = {roz_rombank,20'd0} + {2'd0,A[20:1]};
 
     assign ipl_n = board_martial ? (irq6_pend ? 3'b001 : irq2_pend ? 3'b101 : 3'b111) : board_rng ? (irq6_pend ? 3'b001 : irq5_pend ? 3'b010 : 3'b111) : board_mystic ? (irq4_pend ? 3'b011 : irq2_pend ? 3'b101 : 3'b111) :
                            (irq5_pend ? 3'b010 : 3'b111);    // level 5
@@ -463,10 +472,36 @@ module gaia_main #(
         // sel_vram answers zero here, as before (external linescroll mode).
     end
 
-    wire cpu_step = (!board_metam || !lvc_cpu_stall) && !pause && !k550_owned && !k550_owned_d && tok >= 6'(step_cost) && !clkena && step_gap==3'd0;
+    wire cpu_step = (!board_metam || !lvc_cpu_stall) && !pause && cpu_bus_free && tok >= 6'(step_cost) && !clkena && step_gap==3'd0;
     wire cpu_wr = bst==B_IDLE && cpu_step && fc!=3'b111 && !(busstate==2'b01 || skipFetch) && is_wr;
     wire cpu_local_read = bst==B_IDLE && cpu_step && fc!=3'b111 && !(busstate==2'b01 || skipFetch) && !is_wr;
-    wire engine_wr = (board_violent || board_martial) && k550_go && k550_we;
+    wire engine_wr = board_protection && k550_go && k550_we;
+    // The captured sprite window is disjoint from LVC, work RAM, tile RAM
+    // and palette. Give the shadow RAM a direct write enable on this edge.
+    always_ff @(posedge clk)
+        if (!reset && (cpu_wr || engine_wr) && sel_sprwin && !spr_hit)
+            sshadow[A[15:1]] <= {uds ? wdat[15:8] : sshadow_q[15:8],
+                                 lds ? wdat[7:0]  : sshadow_q[7:0]};
+    // synthesis translate_off
+    logic legacy_owner_delayed;
+    always_ff @(posedge clk) begin
+        legacy_owner_delayed <= !reset && board_protection && k550_owned;
+        if (!reset) begin
+            assert (cpu_bus_free == (!k550_owned && !legacy_owner_delayed))
+                else $fatal(1,"CPU resumed across K055550 ownership boundary");
+            if (sel_sprwin)
+                assert (!(sel_lvc_ram || sel_lvc_reg || sel_wram || sel_vram || sel_pal))
+                    else $fatal(1,"Sprite window overlaps another write target");
+        end
+    end
+    // synthesis translate_on
+    pregx_roz_line_ram u_roz_lines(
+        .clk(clk), .cpu_select(sel_rozli),
+        .cpu_write(!reset && (cpu_wr || engine_wr) && sel_rozli),
+        .cpu_addr(A[11:1]), .cpu_data(wdat), .cpu_byte_enable({uds,lds}), .cpu_q(rozli_q),
+        .video_req(board_maulers && roz_line_req), .video_addr(roz_line_addr),
+        .video_ack(roz_line_ack), .video_q(roz_line_data)
+    );
     // Capture bank data alongside A rather than expanding every bank into a
     // 16-way one-hot masked OR. Forward this edge's posted writes so each
     // result equals the LIVE bank at the newly captured address, even when
@@ -496,7 +531,7 @@ module gaia_main #(
     end
     // synthesis translate_on
     k055550 #(.HEXDIR(HEXDIR)) u_k550 (
-        .clk(clk),.martial(board_martial),.reset(reset || !(board_violent || board_martial)),.wr(cpu_wr && sel_k550),
+        .clk(clk),.martial(board_martial),.reset(reset || !board_protection),.wr(cpu_wr && sel_k550),
         .idx(A[5:1]),.be({uds,lds}),.wdata(wdat),.rd_idx(A[5:1]),.rd_q(k550_q),.busy(k550_busy),
         .m_go(k550_go),.m_we(k550_we),.m_a(k550_a),.m_be(k550_be),.m_wd(k550_wd),.m_done(k550_done),.m_rd(k550_rd)
     );
@@ -570,15 +605,20 @@ module gaia_main #(
                             end else if (sel_vram && !vram_ext) begin
                                 vc_req <= 1'b1; vc_we <= 1'b0; vc_addr <= vram_cpu_addr; bst <= B_WAIT_VRAM;
                             end else if (sel_rb0) begin
-                                // (gfx4[0x20000 + off] << 8) | gfx4[0x60000 + off], off = word offset
-                                map_addr <= 20'h20000 + {2'd0, A[18:1]}; map_req <= 1'b1; bst <= B_WAIT_MAP0;
+                                map_addr <= board_maulers ? {1'b0,A[18:1],1'b0} : 20'h20000 + {2'd0,A[18:1]};
+                                map_req <= 1'b1; bst <= B_WAIT_MAP0;
                             end else if (sel_rb1) begin
-                                // gfx4[off / 2] in the low byte
-                                map_addr <= {3'd0, A[18:2]}; map_req <= 1'b1; bst <= B_WAIT_MAP1;
+                                map_addr <= board_maulers ? {2'd0,A[18:2],1'b0} : {3'd0,A[18:2]};
+                                map_req <= 1'b1; bst <= B_WAIT_MAP1;
                             end else if (sel_rb2) begin
-                                // gfx3[(bank * 0x100000 + off) / 2] << 8
-                                chr_addr <= {roz_rombank, A[20:2]}; chr_req <= 1'b1; bst <= B_WAIT_CHR;
-                            end else if (board_readback && (sel_tmrb || sel_sprrb)) begin
+                                if (board_maulers) begin
+                                    if (maulers_chr_byte < 22'h180000) begin
+                                        chr_addr <= maulers_chr_byte[20:0]; chr_req <= 1'b1; bst <= B_WAIT_CHR;
+                                    end else bst <= B_RAM_RD;
+                                end else begin
+                                    chr_addr <= {roz_rombank,A[20:2]}; chr_req <= 1'b1; bst <= B_WAIT_CHR;
+                                end
+                            end else if ((board_readback || board_maulers) && (sel_tmrb || sel_sprrb)) begin
                                 rb_req <= 1'b1; rb_sprite <= sel_sprrb; bst <= B_WAIT_MRB;
                             end else if (sel_tmrb) begin
                                 if (tile_plane5) begin
@@ -622,8 +662,12 @@ module gaia_main #(
                     vc_req <= 1'b0; clkena <= 1'b1; dbg_step <= 1'b1; bst <= B_IDLE;
                 end
                 B_WAIT_MAP0: if (map_ack) begin
-                    rb_hi <= map_addr[0] ? map_q[7:0] : map_q[15:8];
-                    map_addr <= 20'h60000 + {2'd0, A[18:1]}; bst <= B_WAIT_MAP0B;
+                    if (board_maulers) begin
+                        map_req <= 1'b0; data_in <= map_q; clkena <= 1'b1; dbg_step <= 1'b1; bst <= B_IDLE;
+                    end else begin
+                        rb_hi <= map_addr[0] ? map_q[7:0] : map_q[15:8];
+                        map_addr <= 20'h60000 + {2'd0,A[18:1]}; bst <= B_WAIT_MAP0B;
+                    end
                 end
                 B_WAIT_MAP0B: if (map_ack) begin
                     map_req <= 1'b0;
@@ -632,12 +676,12 @@ module gaia_main #(
                 end
                 B_WAIT_MAP1: if (map_ack) begin
                     map_req <= 1'b0;
-                    data_in <= {8'h00, map_addr[0] ? map_q[7:0] : map_q[15:8]};
+                    data_in <= {8'h00, (board_maulers || !map_addr[0]) ? map_q[15:8] : map_q[7:0]};
                     clkena <= 1'b1; dbg_step <= 1'b1; bst <= B_IDLE;
                 end
                 B_WAIT_CHR: if (chr_ack) begin
                     chr_req <= 1'b0;
-                    data_in <= {chr_addr[0] ? chr_q[7:0] : chr_q[15:8], 8'h00};
+                    data_in <= {(board_maulers ? chr_addr[4] : chr_addr[0]) ? chr_q[7:0] : chr_q[15:8], 8'h00};
                     clkena <= 1'b1; dbg_step <= 1'b1; bst <= B_IDLE;
                 end
                 B_WAIT_MRB: if (rb_ack) begin
@@ -664,7 +708,7 @@ module gaia_main #(
                 default: bst <= B_IDLE;
             endcase
             // Engine transactions drain even while paused; new CPU commands are gated.
-            if ((board_violent || board_martial) && k550_go && !k550_we) begin
+            if (board_protection && k550_go && !k550_we) begin
                 if (sel_rom) begin rom_addr<=program_address;rom_req<=1'b1;e_rom_pend<=1'b1;end
                 else if (sel_vram && !vram_ext) begin vc_req<=1'b1;vc_we<=1'b0;vc_addr<=vram_cpu_addr;e_vr_pend<=1'b1;end
                 else begin k550_rd<=rd_mux;k550_done<=1'b1;end
@@ -721,9 +765,6 @@ module gaia_main #(
                                 if (spr_hit)
                                     sram[spr_word] <= {uds ? wdat[15:8] : sram_cpu_q[15:8],
                                                        lds ? wdat[7:0]  : sram_cpu_q[7:0]};
-                                else
-                                    sshadow[A[15:1]] <= {uds ? wdat[15:8] : sshadow_q[15:8],
-                                                         lds ? wdat[7:0]  : sshadow_q[7:0]};
                             end else if (sel_k46) begin
                                 // k053246_w: byte pair per word
                                 if (uds) k46regs[{A[2:1], 1'b0}] <= wdat[15:8];
@@ -737,9 +778,6 @@ module gaia_main #(
                                 // alias onto the coefficients).
                                 rozctrl[A[4:1]] <= {uds ? wdat[15:8] : rozctrl[A[4:1]][15:8],
                                                     lds ? wdat[7:0]  : rozctrl[A[4:1]][7:0]};
-                            end else if (sel_rozli) begin
-                                rozli[A[11:1]] <= {uds ? wdat[15:8] : rozli_q[15:8],
-                                                   lds ? wdat[7:0]  : rozli_q[7:0]};
                             end else if (sel_clip) begin
                                 rozclip[A[1]] <= {uds ? wdat[15:8] : rozclip[A[1]][15:8],
                                                   lds ? wdat[7:0]  : rozclip[A[1]][7:0]};
@@ -786,6 +824,32 @@ module gaia_main #(
 endmodule
 
 
+// The CPU and video engine share the synchronous read port. CPU cycles take
+// priority and the video engine retries any blocked word. This keeps one
+// copy of the 2048-word RAM in the FPGA.
+module pregx_roz_line_ram (
+    input logic clk,
+    input logic cpu_select, cpu_write,
+    input logic [10:0] cpu_addr,
+    input logic [15:0] cpu_data,
+    input logic [1:0] cpu_byte_enable,
+    output logic [15:0] cpu_q,
+    input logic video_req,
+    input logic [10:0] video_addr,
+    output logic video_ack,
+    output wire [15:0] video_q
+);
+    logic [15:0] words [2048];
+    wire video_grant = video_req && !cpu_select;
+    assign video_q = cpu_q;
+    always_ff @(posedge clk) begin
+        if (cpu_write && cpu_byte_enable[1]) words[cpu_addr][15:8] <= cpu_data[15:8];
+        if (cpu_write && cpu_byte_enable[0]) words[cpu_addr][7:0] <= cpu_data[7:0];
+        cpu_q <= words[video_grant ? video_addr : cpu_addr];
+        video_ack <= video_grant;
+    end
+endmodule
+
 // Pocket-local timing adaptation of the existing three board maps. The
 // pinned MiSTer Vio/Mystic decode and lane contracts were compared before
 // implementation; no external RTL is imported (M3_VIO03_FIT09_STRUCTURAL_PLAN).
@@ -793,7 +857,7 @@ endmodule
 // Reset is deliberately not a target input: the consumer's reset dominates
 // all commits while this stage continues to track the selected master bus.
 module pregx_mmio_targets (
-    input wire clk,mystic,violent,metam,martial,
+    input wire clk,mystic,violent,metam,martial,maulers,
     input wire [23:1] a,
     output wire [47:0] k55,
     output wire [31:0] k56,
@@ -808,12 +872,12 @@ module pregx_mmio_targets (
     wire rng_map=violent||metam;
     (* preserve, dont_merge *) logic [26:0] board_r;
     assign board=board_r;
-    assign raw_board[0] = martial ? ((a[23:20]==4'h0 || a[23:20]==4'h3)) : rng_map ? (a[23:21] == 3'd0) : (mystic ? (a[23:21] == 3'd0) : (a[23:20] <= 4'h2));
+    assign raw_board[0] = martial ? ((a[23:20]==4'h0 || a[23:20]==4'h3)) : (rng_map || mystic || maulers) ? (a[23:21] == 3'd0) : (a[23:20] <= 4'h2);
     assign raw_board[1] = martial ? (a[23:14]==10'h120) : rng_map ? (a[23:16] == 8'h21) : ((a[23:16] == 8'h40));
     assign raw_board[2] = martial ? (a[23:14]==10'h1a0) : rng_map ? (a[23:15] == 9'h060) : (mystic ? (a[23:14] == 10'h180) : (a[23:14] == 10'b0100_0001_00));
     assign raw_board[3] = martial ? (a[23:13]==11'h300) : rng_map ? (a[23:13] == 11'h198) : (mystic ? (a[23:13] == 11'h380) : (a[23:13] == 11'b0100_0010_000));
     assign raw_board[4] = martial ? (a[23:3]==21'h080800) : rng_map ? (a[23:3] == 21'h048000) : (mystic ? (a[23:3] == 21'h090800) : (a[23:3]  == 21'h086000));
-    assign raw_board[5] = martial ? (a[23:14]==10'h1c0) : rng_map ? (a[23:13] == 11'h188) : (mystic ? (a[23:14] == 10'h1a0) : (a[23:13] == 11'b0100_0100_000));
+    assign raw_board[5] = martial ? (a[23:14]==10'h1c0) : rng_map ? (a[23:13] == 11'h188) : (mystic ? (a[23:14] == 10'h1a0) : maulers ? (a[23:14] == 10'h110) : (a[23:13] == 11'b0100_0100_000));
     assign raw_board[6] = martial ? (a[23:4]==20'h40200) : rng_map ? (a[23:4] == 20'h24400) : (mystic ? (a[23:4] == 20'h48200) : (a[23:4]  == 20'h45000));
     assign raw_board[7] = martial ? (a[23:4]==20'h40201) : rng_map ? (a[23:4] == 20'h24401) : (mystic ? (a[23:4] == 20'h48201) : (a[23:4]  == 20'h45001));
     assign raw_board[8] = martial ? (1'b0) : !rng_map && !mystic && (a[23:5]  == 19'h23000);
@@ -825,7 +889,7 @@ module pregx_mmio_targets (
     assign raw_board[14] = martial ? (a[23:1]==23'h20b000) : rng_map ? (a[23:1] == 23'h13c000) : (mystic ? (a[23:1] == 23'h24b000) : (a[23:1]  == 23'h247000));
     assign raw_board[15] = martial ? (a[23:1]==23'h20b001) : rng_map ? (a[23:1] == 23'h13c001) : (mystic ? (a[23:1] == 23'h24b001) : (a[23:1]  == 23'h247010));
     assign raw_board[16] = martial ? (a[23:16]==8'h10) : rng_map ? (a[23:16] == 8'h20) : (mystic ? (a[23:16] == 8'h20) : (a[23:16] == 8'h60));
-    assign raw_board[17] = martial ? (1'b0) : !rng_map && !mystic && (a[23:6]  == 18'h19800);
+    assign raw_board[17] = !martial && !maulers && !rng_map && !mystic && (a[23:6] == 18'h19800);
     assign raw_board[18] = martial ? (a[23:1]==23'h208000) : rng_map ? (a[23:1] == 23'h13e000) : (mystic ? (a[23:1] == 23'h248000) : (a[23:1]  == 23'h350000));
     assign raw_board[19] = martial ? (a[23:1]==23'h209000) : !rng_map && !mystic && (a[23:1]  == 23'h360000);
     assign raw_board[20] = martial ? (a[23:1]==23'h20d000) : rng_map ? (a[23:1] == 23'h132000) : (mystic ? (a[23:1] == 23'h24d000) : (a[23:1]  == 23'h370000));
@@ -834,7 +898,7 @@ module pregx_mmio_targets (
     assign raw_board[23] = martial ? (1'b0) : !rng_map && !mystic && (a[23:21] == 3'b110);
     assign raw_board[24] = martial ? (a[23:1]==23'h20a000) : rng_map ? (a[23:1] == 23'h13a000) : mystic && (a[23:1] == 23'h24a000);
     assign raw_board[25] = martial ? (a[23:1]==23'h20a001) : rng_map ? (a[23:1] == 23'h13a001) : mystic && (a[23:1] == 23'h24a001);
-    assign raw_board[26] = martial ? (a[23:6]==18'h10380) : violent && (a[23:6] == 18'h09700);
+    assign raw_board[26] = martial ? (a[23:6]==18'h10380) : maulers ? (a[23:6] == 18'h1a000) : violent && (a[23:6] == 18'h09700);
     wire group55 = martial ? (a[23:8]==16'h4000) : rng_map ? (a[23:8]==16'h2580) :
                     mystic ? (a[23:8]==16'h4800) : (a[23:8]==16'h4880);
     wire group56 = martial ? (a[23:6]==18'h10300) : rng_map ? (a[23:6]==18'h09c00) :
@@ -855,7 +919,7 @@ module pregx_mmio_targets (
         lvc_ram<=metam && a[23:14]==10'h093;
         lvc_reg<=metam && a[23:4]==20'h25000;
         lvc_rom<=metam && a[23:13]==11'h190;
-        k000_r <= !martial && !rng_map && !mystic && a[23:6]==18'h19800;
+        k000_r <= !martial && !maulers && !rng_map && !mystic && a[23:6]==18'h19800;
         local_other_r <= !(raw_rom || raw_vram || raw_rb0 || raw_rb1 || raw_rb2 || raw_tmrb || raw_sprrb || (metam && (a[23:14]==10'h093 || a[23:13]==11'h190)));
         vram_r <= raw_vram;
         // All seven K55 bits include the original <48 guard and A7 holes.

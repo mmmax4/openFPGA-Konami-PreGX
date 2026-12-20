@@ -5,7 +5,7 @@
 `default_nettype none
 module mystic_rom_readback (
     input logic clk, reset,
-    input logic violent,metam,martial,
+    input logic violent,metam,martial,maulers,
     input logic req,                 // held through ack; deassert cancels/drains
     input logic sprite,
     input logic [12:0] offset,        // CPU window WORD offset
@@ -29,6 +29,8 @@ module mystic_rom_readback (
     typedef enum logic [2:0] {IDLE, TILE_CALC, SPR_CALC, TILE_WAIT, SPR_WAIT, HOLD, BANK_REDUCE} state_t;
     state_t state;
     wire rng4=violent||metam;
+    wire full_sprite_rom = martial || maulers;
+    wire large_tile_region = violent || martial || maulers;
     logic [12:0] off_r;
     logic plane5_r, signed_bank_unsupported;
     logic [9:0] bank_r;
@@ -40,7 +42,7 @@ module mystic_rom_readback (
     logic [9:0] cache_bank,bank_remainder;
     logic [4:0] bank_bit;
     wire [10:0] shifted_remainder={bank_remainder,bank_shift[31]};
-    wire [10:0] bank_count = (violent || martial) ? 11'd768 : 11'd640; // region bytes /0x2000, not /0x2800
+    wire [10:0] bank_count = large_tile_region ? 11'd768 : 11'd640; // region bytes /0x2000, not /0x2800
     wire [9:0] reduced_remainder=10'((shifted_remainder>=bank_count) ?
         shifted_remainder-bank_count : shifted_remainder);
     logic [23:0] word_r;
@@ -58,12 +60,12 @@ module mystic_rom_readback (
     wire rng_carry = off_r[1] && !off_r[2];
     wire [19:0] lower_group = word_r[21:2] + {19'd0,lower_lane[2]};
     wire [19:0] rng_group = word_r[21:2] + {19'd0,rng_carry};
-    wire lower_outside = (martial ? (|word_r[23:22]) : (|word_r[23:21])) ||
-        (lower_lane[2] && (martial ? (&word_r[21:2]) : (&word_r[20:2])));
+    wire lower_outside = (full_sprite_rom ? (|word_r[23:22]) : (|word_r[23:21])) ||
+        (lower_lane[2] && (full_sprite_rom ? (&word_r[21:2]) : (&word_r[20:2])));
     wire rng_outside = (|word_r[23:22]) || (rng_carry && (&word_r[21:2]));
     wire [23:0] spr_fifth_byte = {1'b0,word_r[23:1]} + (off_r[2] ? 24'd0 : 24'd1);
-    wire fifth_outside = (martial ? (|word_r[23:22]) : (|word_r[23:21])) ||
-        (!off_r[2] && (martial ? (&word_r[21:1]) : (&word_r[20:1])));
+    wire fifth_outside = (full_sprite_rom ? (|word_r[23:22]) : (|word_r[23:21])) ||
+        (!off_r[2] && (full_sprite_rom ? (&word_r[21:1]) : (&word_r[20:1])));
     wire [1:0] tile_pair = tile_fifth[(3'd6 - {off_r[1:0],1'b0}) +: 2];
     always_ff @(posedge clk) begin
         ack <= 1'b0;
@@ -100,7 +102,7 @@ module mystic_rom_readback (
                 end
                 TILE_CALC: begin
                     select_r <= off_r[1:0];
-                    if (signed_bank_unsupported || tile_row >= ((violent || martial) ? 21'h133333 : 21'h100000)) begin
+                    if (signed_bank_unsupported || tile_row >= (large_tile_region ? 21'h133333 : 21'h100000)) begin
                         out_of_range <= 1'b1; data <= '0; ack <= 1'b1; state <= HOLD;
                     end else if (tile_row >= (violent ? 21'h100000 : 21'h080000)) begin
                         // Original canonical erased00 tail is not stored in SDRAM.
@@ -118,7 +120,7 @@ module mystic_rom_readback (
                         if (fifth_outside) begin
                             out_of_range <= 1'b1; data <= '0; ack <= 1'b1; state <= HOLD;
                         end else begin
-                            spr_addr <= martial ? spr_fifth_byte[20:1] : {1'b0,spr_fifth_byte[19:1]};
+                            spr_addr <= full_sprite_rom ? spr_fifth_byte[20:1] : {1'b0,spr_fifth_byte[19:1]};
                             select_r <= {1'b0,spr_fifth_byte[0]}; spr_req <= 1'b1; state <= SPR_WAIT;
                         end
                     end else begin

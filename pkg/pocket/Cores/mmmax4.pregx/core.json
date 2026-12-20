@@ -6,11 +6,11 @@
         "pregx"
       ],
       "shortname": "pregx",
-      "description": "Konami pre-GX: five arcade games including Martial Champion",
+      "description": "Konami pre-GX: six arcade games",
       "author": "mmmax4",
       "url": "https://github.com/mmmax4/openFPGA-Konami-PreGX",
-      "version": "0.5.0",
-      "date_release": "2026-12-15"
+      "version": "0.6.0",
+      "date_release": "2026-12-20"
     },
     "framework": {
       "target_product": "Analogue Pocket",

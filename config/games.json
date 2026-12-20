@@ -111,7 +111,7 @@
       "title": "Monster Maulers (ver EAA)",
       "save_filename": "mmaulers.sav",
       "rom_verified": true,
-      "implementation": "pending",
+      "implementation": "playable",
       "visible_raster": [
         288,
         224
@@ -121,18 +121,22 @@
         17
       ],
       "rotation": 0,
-      "status": "planned"
+      "status": "playable_Pocket_tested",
+      "pocket_qualified": true,
+      "mame_tag": "mame0289",
+      "mame_commit": "f34f02505e32c1993c6a782b6814232cbfc74e36",
+      "validation_scope": "M6P03 on Pocket. Red Dragon demo working and Golem gray line no longer observed."
     }
   ],
-  "note": "Five playable profiles. Monster Maulers remains planned. See validation scopes per game and artifact.",
+  "note": "Six playable profiles. See validation scopes per game and artifact.",
   "mame_reference_pins": {
     "mystwarr": "76af2d6d907f0df822dca1d5146454cc5ee18294",
     "viostorm": "f34f02505e32c1993c6a782b6814232cbfc74e36"
   },
   "public_release": {
-    "version": "0.5.0",
-    "hardware_commit": "93bd68d05a644db4dc3e68e98492c5838677b4c5",
-    "tag": "v0.5.0",
-    "url": "https://github.com/mmmax4/openFPGA-Konami-PreGX/releases/tag/v0.5.0"
+    "version": "0.6.0",
+    "tag": "v0.6.0",
+    "url": "https://github.com/mmmax4/openFPGA-Konami-PreGX/releases/tag/v0.6.0",
+    "qualified_fit": "m6-fit15"
   }
 }

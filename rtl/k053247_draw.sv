@@ -18,6 +18,10 @@ function automatic logic [3:0] pregx_sprite_row_set(input logic [19:0] address);
     return address[3:0] ^ address[7:4] ^ address[11:8] ^ address[15:12] ^ address[19:16];
 endfunction
 
+function automatic logic [4:0] pregx_sprite_wide_set(input logic [19:0] address);
+    return {1'b0,address[3:0]} ^ address[8:4] ^ address[14:10] ^ address[11:7];
+endfunction
+
 module k053247_draw #(
     parameter int VIS_W  = 376,
     parameter int VIS_X0 = 40,
@@ -32,7 +36,7 @@ module k053247_draw #(
     input  logic        reset,
     input  logic        violent,
     input logic metam,
-    input logic martial,
+    input logic martial, maulers,
     input  logic        mystic,        // stable profile through render/scanout
 
     input  logic        line_start,
@@ -105,13 +109,14 @@ module k053247_draw #(
 );
     // Runtime profile is held through the full reset/reload window. Track it
     // continuously, including reset, and keep the high-fanout decoders local.
-    (* preserve, dont_merge *) logic draw_mystic, draw_violent,draw_metam,draw_martial;
+    (* preserve, dont_merge *) logic draw_mystic, draw_violent,draw_metam,draw_martial,draw_full_sprite_rom;
     (* preserve, dont_merge *) logic draw_family,draw_row_family;
     always_ff @(posedge clk) begin
-        draw_mystic <= mystic || martial;draw_martial<=martial; draw_violent <= violent;draw_metam<=metam;
+        draw_mystic <= mystic || martial || maulers;draw_martial<=martial; draw_violent <= violent;draw_metam<=metam;
+        draw_full_sprite_rom <= martial || maulers;
         // Same raw-profile edge as draw_*; dynamic stream_enable stays live.
-        draw_family <= mystic || martial || violent || metam;
-        draw_row_family <= violent || metam || martial;
+        draw_family <= mystic || martial || violent || metam || maulers;
+        draw_row_family <= violent || metam || martial || maulers;
     end
 
     // Nearly every value here is a field carved out of a 16-bit chip register
@@ -122,27 +127,27 @@ module k053247_draw #(
 
     logic signed [17:0] DXS,DYS;
     always_ff @(posedge clk) begin
-        DXS <= martial ? -18'sd58 : metam ? -18'sd51 : violent ? -18'sd62 : mystic ? -18'sd48 : 18'(DX);
-        DYS <= martial ? -18'sd7 : metam ? -18'sd24 : violent ? -18'sd23 : mystic ? -18'sd24 : 18'(DY);
+        DXS <= martial ? -18'sd58 : maulers ? -18'sd42 : metam ? -18'sd51 : violent ? -18'sd62 : mystic ? -18'sd48 : 18'(DX);
+        DYS <= martial ? -18'sd7 : maulers ? -18'sd22 : metam ? -18'sd24 : violent ? -18'sd23 : mystic ? -18'sd24 : 18'(DY);
     end
     // Decode directly from the raw static profile at the same edge as
     // draw_*. This preserves their original one-clock profile phase while
     // removing the late profile mux from clipping/pxoff capture enables.
     logic signed [17:0] CLS,CRS;
     always_ff @(posedge clk) begin
-        CLS <= martial ? 18'sd32 : (mystic || metam) ? 18'sd24 : 18'(VIS_X0);
-        CRS <= martial ? 18'sd415 : metam ? 18'sd311 : violent ? 18'sd423 : mystic ? 18'sd311 : 18'(VIS_X0+VIS_W-1);
+        CLS <= martial ? 18'sd32 : (mystic || metam || maulers) ? 18'sd24 : 18'(VIS_X0);
+        CRS <= martial ? 18'sd415 : (metam || maulers) ? 18'sd311 : violent ? 18'sd423 : mystic ? 18'sd311 : 18'(VIS_X0+VIS_W-1);
     end
     logic [LB_AW-1:0] last_visible;
     always_ff @(posedge clk)
-        last_visible <= martial ? LB_AW'(383) : metam ? LB_AW'(287) : violent ? LB_AW'(383) : mystic ? LB_AW'(287) : LB_AW'(VIS_W - 1);
+        last_visible <= martial ? LB_AW'(383) : (metam || maulers) ? LB_AW'(287) : violent ? LB_AW'(383) : mystic ? LB_AW'(287) : LB_AW'(VIS_W - 1);
     // M5 presents sourceY30..253 on the unchanged physical23..246 window.
     // Clip in logical source coordinates; preserve the physical viewport and COPY timing.
     // Keep the other profiles' parameterized clip rectangle unchanged.
     logic signed [17:0] CTS,CBS;
     always_ff @(posedge clk) begin
-        CTS <= martial ? 18'sd30 : 18'(VIS_Y0);
-        CBS <= martial ? 18'sd253 : 18'(VIS_Y0 + VIS_H - 1);
+        CTS <= martial ? 18'sd30 : maulers ? 18'sd17 : 18'(VIS_Y0);
+        CBS <= martial ? 18'sd253 : maulers ? 18'sd240 : 18'(VIS_Y0 + VIS_H - 1);
     end
 
     // ------------------------------------------------------------ buffers
@@ -224,9 +229,10 @@ module k053247_draw #(
     wire signed [17:0] pxr = INDEXED_PIXELS ? CLS+18'($unsigned(last_lbi)) : pxr_fallback;
     wire signed [17:0] cur_px = INDEXED_PIXELS ? CLS+18'($unsigned(lbi)) : cur_px_fallback;
     logic  [3:0] width, height;
-    logic  [2:0] ty, tx, xa, ya;
-    // Eight tiles at the maximum 0x800000 zoom need 27 bits including
-    // the final endpoint. A 24-bit accumulator wrapped every two tiles.
+    logic  [2:0] ty, tx_current, xa, ya;
+    wire   [2:0] tx;
+    // Keep the half-pixel rounding bias in the accumulators. The same
+    // addition advances the column and supplies its rounded far edge.
     logic [26:0] yacc, xacc;
     logic [23:0] stride_x, stride_y;
     logic [12:0] zh, zw;
@@ -257,42 +263,48 @@ module k053247_draw #(
     // Screen flip is wired through but unexercised: k053246 register 5 reads
     // 0x20 in every captured frame, so both flip bits are clear.
     wire [3:0] szc  = w0[11:8];
-    wire [4:0] gwsh = 5'd13 - {3'd0, szc[1:0]};
-    wire [4:0] ghsh = 5'd13 - {3'd0, szc[3:2]};
-    wire [23:0] gwshift = zoomx >> gwsh;
-    wire [23:0] ghshift = zoomy >> ghsh;
+    function automatic logic [13:0] half_extent(input logic [23:0] zoom, input logic [1:0] size);
+        case (size)
+            2'd0: return {3'd0,zoom[23:13]};
+            2'd1: return {2'd0,zoom[23:12]};
+            2'd2: return {1'b0,zoom[23:11]};
+            default: return zoom[23:10];
+        endcase
+    endfunction
 
-    wire [17:0] wrapsz  = opset[6] ? 18'd512 : 18'd1024;
-    wire [17:0] wrapmsk = wrapsz - 18'd1;
-    wire [17:0] xwlim   = opset[6] ? 18'd448 : 18'd640;
-    wire [17:0] ywlim   = opset[6] ? 18'd384 : 18'd512;
+    wire [9:0] wrapmsk = {~opset[6],9'h1ff};
 
     wire signed [17:0] oxr = $signed({8'd0, w3[9:0]});
     wire signed [17:0] ox1 = (k46r5[0] ? -oxr : oxr) + DXS;
-    wire signed [17:0] ox2 = (ox1 - $signed({2'd0, k46_offx})) & $signed(wrapmsk);
+    wire [9:0] ox2 = 10'(ox1 - $signed({2'd0, k46_offx})) & wrapmsk;
     // Y wraps modulo512/1024. Keep ten-bit offset arithmetic separate
     // so the global-flip selector feeds just the final addition.
     wire [9:0] oy_raw = k46r5[1] ? w2[9:0] : (10'd0 - w2[9:0]);
     wire [9:0] oy_offset = 10'(DYS) - k46_offy[9:0];
-    wire signed [17:0] oy2 = $signed({8'd0, (oy_raw + oy_offset) & wrapmsk[9:0]});
+    wire [9:0] oy2 = (oy_raw + oy_offset) & wrapmsk;
     // registered half-way (D_GEOM), the wrap and the zoom offset follow (D_GEOM2):
     // the whole chain from the K053246 offset registers was a -1.6 ns path
-    logic signed [17:0] ox2_r, oy2_r;
-    wire signed [17:0] ox3 = (ox2_r >= $signed(xwlim)) ? ox2_r - $signed(wrapsz) : ox2_r;
-    wire signed [17:0] oy3 = (oy2_r >= $signed(ywlim)) ? oy2_r - $signed(wrapsz) : oy2_r;
-    wire signed [17:0] gox = ox3 - $signed({4'd0, gwshift[13:0]});
-    wire signed [17:0] goy = oy3 - $signed({4'd0, ghshift[13:0]});
+    logic [9:0] ox2_r, oy2_r;
+    function automatic logic signed [17:0] unwrap_origin(
+        input logic [9:0] value, input logic wrap_512, wrap
+    );
+        // Subtracting 512 toggles bit 9 with a borrow if that bit was clear.
+        // Subtracting 1024 changes only the sign above the ten stored bits.
+        return 18'($signed({wrap && !(wrap_512 && value[9]), value[9] ^ (wrap_512 && wrap),value[8:0]}));
+    endfunction
+    wire wrap_x = opset[6] ? (ox2_r[9] || (&ox2_r[8:6])) : (ox2_r[9] && (|ox2_r[8:7]));
+    wire wrap_y = oy2_r[9] || (opset[6] && (&oy2_r[8:7]));
+    wire signed [17:0] gox = unwrap_origin(ox2_r,opset[6],wrap_x) - $signed({4'd0,half_extent(zoomx,szc[1:0])});
+    wire signed [17:0] goy = unwrap_origin(oy2_r,opset[6],wrap_y) - $signed({4'd0,half_extent(zoomy,szc[3:2])});
 
     // ------------------------------------------------------ tile row / column
-    wire [26:0] ysum0 = yacc + 27'd2048;
-    wire [26:0] ysum1 = yacc + {3'd0, zoomy} + 27'd2048;
-    wire signed [17:0] sy_c = oy + $signed({3'd0, ysum0[26:12]});
-    wire [12:0] zh_c = nozoom ? 13'd16 : 13'(ysum1[26:12] - ysum0[26:12]);
+    wire [26:0] yacc_next = yacc + {3'd0, zoomy};
+    wire signed [17:0] sy_c = oy + $signed({3'd0, yacc[26:12]});
+    wire [12:0] zh_c = nozoom ? 13'd16 : 13'(yacc_next[26:12] - yacc[26:12]);
 
-    wire [26:0] xsum0 = xacc + 27'd2048;
-    wire [26:0] xsum1 = xacc + {3'd0, zoomx} + 27'd2048;
-    wire signed [17:0] sx_c = ox + $signed({3'd0, xsum0[26:12]});
-    wire [12:0] zw_c = nozoom ? 13'd16 : 13'(xsum1[26:12] - xsum0[26:12]);
+    wire [26:0] xacc_next = xacc + {3'd0, zoomx};
+    wire signed [17:0] sx_c = ox + $signed({3'd0, xacc[26:12]});
+    wire [12:0] zw_c = nozoom ? 13'd16 : 13'(xacc_next[26:12] - xacc[26:12]);
 
     // mirroring, per k053247_draw_yxloop_gx
     wire [3:0] tx2 = {1'b0, tx} << 1;
@@ -341,6 +353,7 @@ module k053247_draw #(
     // decisions in D_TYC. Other profiles and zoomed objects retain the walk.
     // draw_martial implies draw_family at the same sampled profile edge.
     wire martial_direct_y = draw_martial && stream_enable && nozoom;
+    wire maulers_stream = draw_full_sprite_rom && !draw_martial && stream_enable;
     wire signed [17:0] martial_row_delta = $signed({9'd0, geometry_line}) - oy;
     wire signed [17:0] martial_height_pixels = $signed({10'd0,height,4'd0});
     wire martial_row_inside = martial_row_delta>=18'sd0 && martial_row_delta<martial_height_pixels;
@@ -363,7 +376,10 @@ module k053247_draw #(
     wire [33:0] xmul = {24'd0, pxoff} * {10'd0, stride_x};
 
     wire cached_unit_zoom;
-    logic [2:0] fast_next_tx;
+    logic [2:0] next_tx;
+    // D_TX consumes the prepared index. Retain the current index through
+    // row prefetch and pixel stalls independently of the zoom path.
+    assign tx = st==D_TX ? next_tx : tx_current;
     logic fast_more_tx;
     function automatic logic span_in_view(input logic signed [17:0] y,
                                           input logic [12:0] h,
@@ -380,14 +396,16 @@ module k053247_draw #(
     wire row_covers  = (zh != 13'd0) && (lsy >= 18'sd0) &&
                       (lsy < $signed({5'd0, zh})) && span_in_view(sy,zh,CTS,CBS);
     wire col_visible = (zw != 13'd0) && (sx <= CRS) && (sxz >= CLS);
-    // At every admitted M5 unit-scale column xacc=tx*0x10000.
+    // The M5 unit-scale shortcut uses the tile index rather than the accumulator.
     // Avoid the generic rounded27-bit accumulator in fast admission/control.
-    wire signed [17:0] martial_sx = ox + $signed({11'd0,tx,4'd0});
+    wire signed [17:0] martial_sx = ox + $signed({11'd0,next_tx,4'd0});
     // draw_martial and CLS/CRS are sampled from the same raw profile edge.
     // Thus the M5 viewport is exactly32..415. Only admitted columns consume
     // the span: sx17..415, right32..430, all positive nine-bit values.
     wire martial_col_visible = martial_sx>=18'sd17 && martial_sx<=18'sd415;
+    wire martial_single_pixel = martial_sx==18'sd17 || martial_sx==18'sd415;
     wire [8:0] martial_right = martial_sx[8:0] + 9'd15;
+    wire [8:0] martial_last_lbi = martial_sx[8:0]>=9'd400 ? 9'd383 : martial_sx[8:0]-9'd17;
     wire signed [17:0] martial_pxl = martial_sx>18'sd32 ? $signed({9'd0,martial_sx[8:0]}) : 18'sd32;
     wire signed [17:0] martial_pxr = martial_right<9'd415 ? $signed({9'd0,martial_right}) : 18'sd415;
     wire [3:0] martial_pxoff = martial_sx<18'sd32 ? (4'd0-martial_sx[3:0]) : 4'd0;
@@ -404,6 +422,8 @@ module k053247_draw #(
         if (!reset && !line_start && st==D_PIX && CLIP_STORE_BITS==9) begin
             assert(pxl>=CLS && pxl<=CRS && pxr>=CLS && pxr<=CRS);
             assert(cur_px>=pxl && cur_px<=pxr);
+            assert(next_lbi == LB_AW'(lbi + 1'b1));
+            if (INDEXED_PIXELS) assert(indexed_col_end == (lbi >= last_lbi));
         end
     end
 `endif
@@ -454,13 +474,15 @@ module k053247_draw #(
 
     // GX uses 32768 codes; reduce the completed code, including tile offsets.
     function automatic logic [19:0] row_address(input logic [15:0] code, input logic [3:0] row);
-        return {(draw_mystic && !draw_martial) ? {1'b0, code[14:0]} : code, row};
+        return {(draw_mystic && !draw_full_sprite_rom) ? {1'b0, code[14:0]} : code, row};
     endfunction
 
     // Track the line-buffer column locally instead of subtracting the
     // visible origin from the signed screen coordinate on every pixel.
     logic [LB_AW-1:0] lbi;
-    wire at_col_end = INDEXED_PIXELS ? lbi>=last_lbi : cur_px>=pxr;
+    logic [LB_AW-1:0] next_lbi;
+    logic indexed_col_end;
+    wire at_col_end = INDEXED_PIXELS ? indexed_col_end : cur_px>=pxr;
 
     // The Z buffers and the shadow flag are block RAM read a pixel ahead: the
     // word for the pixel being decided was addressed the cycle before -- the
@@ -521,11 +543,12 @@ module k053247_draw #(
     // The final direct-mode pixel has a fully registered geometry predicate.
     // Keep it before the late consumer-ready decision, rather than routing
     // that decision through the column/mode/next-object selection chain.
-    (* keep *) wire final_direct_pixel=st==D_PIX && at_col_end && martial_direct_y && !fast_more_tx;
+    wire advance_column_early = martial_direct_y || maulers_stream;
+    (* keep *) wire last_sprite_column=advance_column_early && !fast_more_tx;
     // The collapsed M5unitzoom column stage primes the first Z read on
     // its own edge; the following PIX/ROWW sees the same registered word.
     wire [LB_AW-1:0] rd_lbi = (martial_direct_y && st==D_TX) ? martial_first_lbi :
-        (st==D_PIX) ? (advance_pixel ? lbi + 1'b1 : lbi) : lbis_first[LB_AW-1:0];
+        (st==D_PIX) ? (advance_pixel ? next_lbi : lbi) : lbis_first[LB_AW-1:0];
     logic [15:0] zb_q;
     logic [15:0] szb_q;
     logic [10:0] sh_q;
@@ -546,11 +569,12 @@ module k053247_draw #(
 
     /* verilator lint_on UNUSEDSIGNAL */
 
-    // Immutable raw4bpp rows only; descriptor, flip, colour and priority
+    // Immutable raw sprite rows only; descriptor, flip, colour and priority
     // stay outside the cache. Other profiles retain their original port path.
     logic row_rom_req;
     logic [19:0] row_rom_addr;
     (* preserve *) logic [3:0] row_rom_set;
+    (* preserve *) logic [4:0] row_rom_wide_set;
     wire [19:0] direct_row = row_address(tempcode_y + {10'd0, xoffset(xsel)}, src_row);
     wire [19:0] next_row = row_address(tempcode_y + {10'd0, xoffset(xsel_n)}, src_row);
     wire [19:0] held_row = row_address(tempcode, src_row);
@@ -560,6 +584,7 @@ module k053247_draw #(
     task automatic latch_row(input logic [19:0] address);
         row_rom_addr <= address;
         row_rom_set <= pregx_sprite_row_set(address);
+        row_rom_wide_set <= pregx_sprite_wide_set(address);
     endtask
 
     wire row_rom_ack;
@@ -575,15 +600,19 @@ module k053247_draw #(
     logic [15:0] piped_row_fifth;
     logic [2:0] vio_empty_flags;
     pregx_vio_sprite_cache #(.PREHASHED(1'b1)) row_cache(
-        .clk(clk),.reset(reset),.enable(vio_row_cache),.fast_admit(draw_martial),
+        .clk(clk),.reset(reset),.enable(vio_row_cache),.fast_response(draw_full_sprite_rom),
+        .wide_cache(draw_full_sprite_rom && !draw_martial),
         .c_req(row_rom_req && (!row_pipeline || !vio_row_ack)),
-        .c_addr(row_rom_addr),.c_set(row_rom_set),.c_ack(cache_row_ack),.c_q(cache_row_q),.c_fifth(cache_row_fifth),
+        .c_addr(row_rom_addr),.c_set(row_rom_set),.c_wide_set(row_rom_wide_set),
+        .c_ack(cache_row_ack),.c_q(cache_row_q),.c_fifth(cache_row_fifth),
         .m_req(rom_req),.m_addr(rom_addr),.m_ack(rom_ack),.m_q(rom_q),.m_fifth(rom_fifth)
     );
     // synthesis translate_off
     always_ff @(posedge clk)
-        if (!reset && row_rom_req)
+        if (!reset && row_rom_req) begin
             assert (row_rom_set == pregx_sprite_row_set(row_rom_addr));
+            assert (row_rom_wide_set == pregx_sprite_wide_set(row_rom_addr));
+        end
     // synthesis translate_on
 
     // Cut the cache cancellation compare/ACK path before the drawer FSM.
@@ -598,7 +627,7 @@ module k053247_draw #(
         piped_row_fifth <= cache_row_fifth;
         // Classify the same raw word at the existing response boundary.
         // These three predicates are independent of mode, colour and flip.
-        vio_empty_flags <= row_empty_flags(cache_row_q,cache_row_fifth,draw_martial);
+        vio_empty_flags <= row_empty_flags(cache_row_q,cache_row_fifth,draw_full_sprite_rom);
         if (reset || !row_pipeline || line_start) vio_row_ack <= 1'b0;
         else vio_row_ack <= cache_row_ack;
     end
@@ -661,6 +690,12 @@ module k053247_draw #(
             martial_clear<=draw_martial && streaming;martial_clear_drain<=1'b0;
             if(draw_martial && streaming)obj_i<='0;
         end else begin
+            // An invisible column has no stride consumer. Prepare the unit
+            // stride without waiting for the geometry clip.
+            if ((st==D_TX && martial_direct_y) ||
+                (st==D_TXC && draw_row_family && stream_enable && nozoom))
+                stride_x <= 24'h080000;
+            else if(st==D_SX2) stride_x <= recip_q;
             if(martial_clear) begin
                 if(martial_clear_drain)begin martial_clear<=1'b0;martial_clear_drain<=1'b0;end
                 else if(clr_i==last_visible)martial_clear_drain<=1'b1;
@@ -709,7 +744,7 @@ module k053247_draw #(
                             w3<=cached_words[3];w4<=cached_words[4];w5<=cached_words[5];
                             w6<=cached_words[6];
                             dbg_objs <= dbg_objs + 1'd1;
-                            if(draw_martial && cached_unit_zoom) begin
+                            if(draw_full_sprite_rom && cached_unit_zoom) begin
                                 scalex<=10'h40;scaley<=10'h40;
                                 zoomx<=24'h010000;zoomy<=24'h010000;
                                 st<=D_GEOM;
@@ -799,7 +834,7 @@ module k053247_draw #(
                 D_GEOM2: begin
                     ox_store <= 16'(gox);
                     oy_store <= 16'(goy);
-                    ty <= 3'd0; yacc <= '0;
+                    ty <= 3'd0; yacc <= 27'd2048;
                     st <= D_TY;
                 end
 
@@ -822,11 +857,11 @@ module k053247_draw #(
                         recip_addr <= zh[10:0];
                         fy         <= fy_c;
                         tempcode_y <= codebase + {10'd0, yoffset(ysel)};
-                        if(martial_direct_y) begin
+                        if(martial_direct_y || (maulers_stream && nozoom)) begin
                             // recip[16]=0x080000, so the original multiply
                             // selects exactly lsy[3:0], with the same fy_c.
                             src_row<=fy_c ? ~lsy[3:0] : lsy[3:0];
-                            tx<=3'd0;xacc<='0;st<=D_TX;
+                            next_tx<=3'd0;xacc<=27'd2048;st<=D_TX;
                         end else st <= D_SY1;
                     end else if(martial_direct_y) begin
                         // No other physical row can cover this same line.
@@ -834,7 +869,7 @@ module k053247_draw #(
                     end else if (ty == height[2:0] - 3'd1) begin
                         st <= D_NEXTOBJ;
                     end else begin
-                        ty <= ty + 3'd1; yacc <= yacc + {3'd0, zoomy}; st <= D_TY;
+                        ty <= ty + 3'd1; yacc <= yacc_next; st <= D_TY;
                     end
                 end
                 D_SY1: begin lsy_r <= lsy[8:0]; st <= D_SY2; end
@@ -842,25 +877,32 @@ module k053247_draw #(
                 D_SY3: begin ymul_r <= {24'd0, lsy_r} * {9'd0, stride_y}; st <= D_SY4; end
                 D_SY4: begin
                     src_row <= fy ? (~yoff) : yoff;
-                    tx <= 3'd0; xacc <= '0;
+                    next_tx <= 3'd0; xacc <= 27'd2048;
                     st <= D_TX;
                 end
 
                 // ---- walk the tiles across that row ----
                 D_TX: begin
                     sx<=sx_c;zw<=zw_c;
-                    fast_next_tx<=tx+3'd1;fast_more_tx<=has_next;
+                    fast_more_tx<=has_next;
+                    tx_current<=next_tx;
+                    next_tx<=next_tx+3'd1;
                     // xacc is consumed only by the next D_TX in direct mode.
                     // Advance before painting; no late fragment-ready carry.
-                    if(martial_direct_y && has_next) xacc<=xacc+27'h0010000;
+                    if(advance_column_early && has_next) xacc<=xacc_next;
                     if(martial_direct_y) begin
                         if(martial_col_visible) begin
                             dbg_cols<=dbg_cols+1'd1;recip_addr<=11'd16;
                             fx<=fx_c;tempcode<=tempcode_y+{10'd0,xoffset(xsel)};
-                            stride_x<=24'h080000;
-                            pxl_store <= CLIP_STORE_BITS'(martial_pxl);if(INDEXED_PIXELS) last_lbi<=9'(martial_pxr-CLS); else pxr_fallback<=martial_pxr;pxoff<={6'd0,martial_pxoff};
+                            pxl_store <= CLIP_STORE_BITS'(martial_pxl);
+                            if (INDEXED_PIXELS) begin
+                                last_lbi <= martial_last_lbi;
+                                indexed_col_end <= martial_single_pixel;
+                            end else pxr_fallback<=martial_pxr;
+                            pxoff<={6'd0,martial_pxoff};
                             ddax<={9'd0,martial_pxoff,19'd0};
                             if(!INDEXED_PIXELS) cur_px_fallback<=martial_pxl;lbi<=martial_first_lbi;
+                            next_lbi <= martial_first_lbi + 1'b1;
                             if(pf_valid && pf_have)begin
                                 rowdata<=fx_c ? reflected_row(rowdata_pf) : rowdata_pf;
                                 rowfifth<=fx_c ? reflected_fifth(rowfifth_pf) : rowfifth_pf;
@@ -869,7 +911,7 @@ module k053247_draw #(
                                 else pf_valid<=1'b0;
                                 if(empty_from_flags(empty_flags_pf,drawmode))begin
                                     if(tx==width[2:0]-3'd1)st<=D_NEXTOBJ;
-                                    else begin tx<=tx+3'd1;xacc<=xacc+27'h0010000;st<=D_TX;end
+                                    else st<=D_TX;
                                 end else st<=D_PIX;
                             end else if(pf_valid)st<=D_ROWW;
                             else begin
@@ -879,7 +921,7 @@ module k053247_draw #(
                         end else begin
                             if(pf_valid)begin row_rom_req<=1'b0;pf_valid<=1'b0;pf_have<=1'b0;end
                             if(tx==width[2:0]-3'd1)st<=D_NEXTOBJ;
-                            else begin tx<=tx+3'd1;xacc<=xacc+27'h0010000;st<=D_TX;end
+                            else st<=D_TX;
                         end
                     end else st<=D_TXC;
                 end
@@ -889,25 +931,38 @@ module k053247_draw #(
                         recip_addr <= zw[10:0];
                         fx         <= fx_c;
                         tempcode   <= tempcode_y + {10'd0, xoffset(xsel)};
+                        // The current column's row address is already known.
+                        // Start a cold fetch while the clipped X span is prepared.
+                        if (maulers_stream && !pf_valid) begin
+                            latch_row(direct_row);
+                            row_rom_req <= 1'b1;
+                            pf_valid <= 1'b1;
+                            pf_have <= 1'b0;
+                        end
                         if (draw_row_family && stream_enable && nozoom) begin
                             // Nozoom fixes zw=16 and recip[16]=0x080000.
                             // Capture the same clipped span/offset directly;
                             // D_SX3 still performs the normal Z prime, ROM/
                             // prefetch admission and registered pixel start.
-                            stride_x <= 24'h080000;
-                            pxl_store <= CLIP_STORE_BITS'(pxl_c); if(INDEXED_PIXELS) last_lbi<=clipped_last_lbi; else pxr_fallback<=pxr_c;
+                            pxl_store <= CLIP_STORE_BITS'(pxl_c);
+                            if (INDEXED_PIXELS) begin
+                                last_lbi <= clipped_last_lbi;
+                            end else pxr_fallback<=pxr_c;
                             pxoff <= 10'(pxl_c - sx);
                             st <= D_SX3;
                         end else st <= D_SX1;
                     end else begin
                         if (pf_valid) begin row_rom_req <= 1'b0; pf_valid <= 1'b0; pf_have <= 1'b0; end   // not wanted after all
-                        st <= D_NEXTTX;
+                        if (maulers_stream) st <= fast_more_tx ? D_TX : D_NEXTOBJ;
+                        else st <= D_NEXTTX;
                     end
                 end
                 D_SX1: st <= D_SX2;
                 D_SX2: begin
-                    stride_x <= recip_q;
-                    pxl_store <= CLIP_STORE_BITS'(pxl_c); if(INDEXED_PIXELS) last_lbi<=clipped_last_lbi; else pxr_fallback<=pxr_c;
+                    pxl_store <= CLIP_STORE_BITS'(pxl_c);
+                    if (INDEXED_PIXELS) begin
+                        last_lbi <= clipped_last_lbi;
+                    end else pxr_fallback<=pxr_c;
                     st <= D_SX2B;
                 end
                 D_SX2B: begin
@@ -918,15 +973,17 @@ module k053247_draw #(
                     ddax     <= xmul[31:0];
                     if(!INDEXED_PIXELS) cur_px_fallback<=pxl;
                     lbi      <= lbis_first[LB_AW-1:0];
+                    next_lbi <= LB_AW'(lbis_first) + 1'b1;
+                    indexed_col_end <= LB_AW'(lbis_first) >= LB_AW'(last_lbi);
                     if (pf_valid && pf_have) begin              // this column's row came early
                         rowdata <= fx ? reflected_row(rowdata_pf) : rowdata_pf;
                         rowfifth <= fx ? reflected_fifth(rowfifth_pf) : rowfifth_pf; pf_have <= 1'b0;
                         if (has_next) begin latch_row(next_row); row_rom_req <= 1'b1; end
                         else pf_valid <= 1'b0;
                         if(draw_row_family && stream_enable && empty_from_flags(empty_flags_pf,drawmode)) begin
-                            if(martial_direct_y) begin
+                            if(advance_column_early) begin
                                 if(!fast_more_tx)st<=D_NEXTOBJ;
-                                else begin tx<=fast_next_tx;st<=D_TX;end
+                                else st<=D_TX;
                             end else st<=D_NEXTTX;
                         end else st<=D_PIX;
                     end else if (pf_valid) begin                // still on its way
@@ -950,9 +1007,9 @@ module k053247_draw #(
                     end else begin row_rom_req <= 1'b0; pf_valid <= 1'b0; end
                     if(draw_row_family && stream_enable && empty_from_flags(
                         (pf_valid && pf_have) ? empty_flags_pf : vio_empty_flags,drawmode)) begin
-                        if(martial_direct_y) begin
+                        if(advance_column_early) begin
                             if(!fast_more_tx)st<=D_NEXTOBJ;
-                            else begin tx<=fast_next_tx;st<=D_TX;end
+                            else st<=D_TX;
                         end else st<=D_NEXTTX;
                     end else st<=D_PIX;
                 end
@@ -971,18 +1028,20 @@ module k053247_draw #(
                     solid_a <= solid_candidate;
                     shade_a <= !tile_solid && pen_shadow && (szb_z >= zcode) && (szb_p > opri);
                     ddax <= ddax + {8'd0, stride_x};
-                    lbi <= lbi + 1'b1;
+                    lbi <= next_lbi;
+                    next_lbi <= next_lbi + 1'b1;
+                    indexed_col_end <= (next_lbi == LB_AW'(last_lbi));
                     if (at_col_end) begin
-                        if(martial_direct_y) begin
-                            if(fast_more_tx)begin tx<=fast_next_tx;st<=D_TX;end
-                        end else st<=D_NEXTTX;
+                        if(last_sprite_column) st<=D_NEXTOBJ;
+                        else if(advance_column_early) st<=D_TX;
+                        else st<=D_NEXTTX;
                     end
                     else if(!INDEXED_PIXELS) cur_px_fallback<=cur_px + 18'sd1;
                 end
 
                 D_NEXTTX: begin
                     if (tx == width[2:0] - 3'd1) st <= D_NEXTOBJ;
-                    else begin tx <= tx + 3'd1; xacc <= xacc + {3'd0, zoomx}; st <= D_TX; end
+                    else begin xacc <= xacc_next; st <= D_TX; end
                 end
 
                 D_NEXTOBJ: begin
@@ -993,7 +1052,6 @@ module k053247_draw #(
 
                 default: st <= D_IDLE;
             endcase
-            if(final_direct_pixel && advance_pixel)st<=D_NEXTOBJ;
 
             // ---- one write per buffer per cycle: the pixel decided last
             // cycle, else the line clear. One statement chain per RAM, so
@@ -1023,35 +1081,65 @@ endmodule
 // Pocket adaptation of the read-only row-cache request/ACK contract compared
 // with decoryah Arcade-ViolentStorm_MiSTer @5865269bc1b149645489a9ad141b4d95097c7530,
 // rtl/spr_rowcache.sv (GPL-3.0, original provenance in docs/M3_VIO03_CACHE.md).
-// Pocket timing/area adaptation:32rows in16two-way sets, raw80bits including the fifth plane. The Pocket
-// has one remaining M10K: pack each row into two40bit words of ONE simple-dual
-// port memory. Tags/valid are registers. Never use descriptor attributes as data.
+// Store each raw 80-bit row in two 40-bit words of one M10K.
+// Maulers uses all 256 words, through 64 two-way sets. The other
+// profiles keep their original 16-set mapping and replacement order.
 `default_nettype none
 module pregx_vio_sprite_cache #(parameter bit PREHASHED = 1'b0) (
-    input wire clk,reset,enable,fast_admit,
-    input wire c_req,input wire [19:0] c_addr,input wire [3:0] c_set,
+    input wire clk,reset,enable,fast_response,wide_cache,
+    input wire c_req,input wire [19:0] c_addr,input wire [3:0] c_set,input wire [4:0] c_wide_set,
     output wire c_ack,output wire [63:0] c_q,output wire [15:0] c_fifth,
     output wire m_req,output wire [19:0] m_addr,
     input wire m_ack,input wire [63:0] m_q,input wire [15:0] m_fifth
 );
     typedef enum logic [2:0] {C_IDLE,C_LOOK,C_READ0,C_READ1,C_RESP,C_MISS,C_FILLHI,C_PRIME} cache_state_t;
     cache_state_t state;
-    // Tags use small distributed RAMs instead of32parallel20-bit register
-    // comparators. The folded set and16-bit code uniquely identify all20
-    // address bits: the four row bits are recovered by undoing the XOR.
-    (* ramstyle="MLAB, no_rw_check" *) logic [15:0] tags0[16],tags1[16];
-    logic [15:0] valid0,valid1,next_victim;
-    logic [4:0] replace_slot,read_slot;
+    logic [6:0] replace_slot,read_slot;
     logic [19:0] address_r;
-    // Both consumers use the live address: fast IDLE, or C_LOOK guarded
-    // by same_request. A changed/cancelled C_LOOK ignores hit/set entirely;
-    // MISS/fill ownership remains address_r/replace_slot. Keep one tag read
-    // port while removing the state/profile20-bit mux before XOR/tag RAM.
-    wire [19:0] lookup_address=c_addr;
-    wire [3:0] lookup_set = PREHASHED ? c_set : pregx_sprite_row_set(lookup_address);
-    wire hit0=valid0[lookup_set] && tags0[lookup_set]==lookup_address[19:4];
-    wire hit1=valid1[lookup_set] && tags1[lookup_set]==lookup_address[19:4];
-    (* ramstyle="M10K" *) logic [39:0] data_mem[64];
+    wire [3:0] folded_set = PREHASHED ? c_set : pregx_sprite_row_set(c_addr);
+    wire [4:0] wide_set = PREHASHED ? c_wide_set : pregx_sprite_wide_set(c_addr);
+    wire [4:0] lookup_set = wide_cache ? wide_set : {1'b0,folded_set};
+    logic [4:0] lookup_set_r;
+    logic [1:0] fill_way_r;
+    wire [3:0] hit;
+    wire [3:0] tag_valid_r;
+    wire hit_any = |hit;
+    wire [1:0] hit_way = {hit[2] || hit[3], hit[1] || hit[3]};
+    wire [1:0] fill_way;
+    wire write_victim=enable && !reset && state==C_FILLHI;
+    wire [1:0] next_victim=wide_cache ? replace_slot[6:5]+2'd1 : {1'b0,~replace_slot[5]};
+    pregx_sprite_tag_mlab #(.WIDTH(2)) victim_table (
+        .clk(clk), .we(write_victim), .write_addr(replace_slot[4:0]),
+        .write_tag(next_victim), .read_addr(lookup_set), .read_tag(fill_way)
+    );
+    // Reset clears valid tags. Until the set fills, take its first vacant
+    // way. The pointer has been written before a full set can consult it.
+    wire [1:0] replace_way=!tag_valid_r[0] ? 2'd0 : !tag_valid_r[1] ? 2'd1 :
+        (wide_cache && !tag_valid_r[2]) ? 2'd2 : (wide_cache && !tag_valid_r[3]) ? 2'd3 : fill_way_r;
+    genvar way;
+    generate
+    for (way=0; way<4; way=way+1) begin: tag_bank
+        wire [15:0] tag;
+        logic [15:0] tag_r;
+        logic valid_r;
+        logic [31:0] valid;
+        assign tag_valid_r[way]=valid_r;
+        assign hit[way]=valid_r && tag_r==address_r[19:4];
+        wire fill_tag = enable && !reset && state==C_FILLHI && replace_slot[6:5]==2'(way);
+        pregx_sprite_tag_mlab tags (
+            .clk(clk), .we(fill_tag), .write_addr(replace_slot[4:0]),
+            .write_tag(address_r[19:4]), .read_addr(lookup_set), .read_tag(tag)
+        );
+        always_ff @(posedge clk) begin
+            // IDLE samples the MLAB before LOOK compares registered tags.
+            tag_r<=tag;
+            valid_r<=(way<2 || wide_cache) && valid[lookup_set];
+            if (reset || !enable) valid<='0;
+            else if (fill_tag) valid[replace_slot[4:0]]<=1'b1;
+        end
+    end
+    endgenerate
+    (* ramstyle="M10K" *) logic [39:0] data_mem[256];
     logic [39:0] data_q,low_r,high_r,fill_high;
     wire same_request=c_req && c_addr==address_r;
     wire fill_low=enable && !reset && state==C_MISS && same_request && m_ack;
@@ -1061,15 +1149,15 @@ module pregx_vio_sprite_cache #(parameter bit PREHASHED = 1'b0) (
     (* keep *) wire fill_write_raw=(state==C_MISS && same_request && m_ack) || state==C_FILLHI;
     wire fill_write=enable && !reset && fill_write_raw;
     wire fill_high_phase=state==C_FILLHI;
-    wire [5:0] read_address={read_slot,state==C_READ0};
+    wire read_low_at_lookup=fast_response && state==C_LOOK;
+    wire [7:0] read_address=read_low_at_lookup ?
+        {hit_way,lookup_set_r,1'b0} : {read_slot,state==C_READ0};
 
-    // Keep the packed data-prime/read stages after the tag lookup. M5 can
-    // admit from the live IDLE address one cycle earlier for both hit/miss;
-    // other profiles retain C_LOOK. Cancellation/ownership and immutable
-    // fills keep the same rules; tests qualify the deliberate cycle change.
+    // Full-size profiles issue the low-word read in the lookup cycle.
+    // Other profiles retain the separate prime and response stages.
     // synthesis translate_off
     always_ff @(posedge clk)
-        if(!reset && enable && (state==C_LOOK || (fast_admit && state==C_IDLE && c_req)) && hit0 && hit1)
+        if(!reset && enable && state==C_LOOK && same_request && !$onehot0(hit))
             $fatal(1,"Sprite cache duplicate valid row tags");
     // synthesis translate_on
     always_ff @(posedge clk) begin
@@ -1080,56 +1168,78 @@ module pregx_vio_sprite_cache #(parameter bit PREHASHED = 1'b0) (
     end
     always_ff @(posedge clk) begin
         if(reset || !enable) begin
-            state<=C_IDLE;valid0<='0;valid1<='0;next_victim<='0;read_slot<='0;
+            state<=C_IDLE;read_slot<='0;
             address_r<='0;
         end else case(state)
             C_IDLE:if(c_req) begin
                 address_r<=c_addr;
-                if(fast_admit)begin
-                    if(hit0 || hit1)begin read_slot<={hit1,lookup_set};state<=C_PRIME;end
-                    else begin
-                        replace_slot<={!valid0[lookup_set] ? 1'b0 : !valid1[lookup_set] ? 1'b1 : next_victim[lookup_set],lookup_set};
-                        state<=C_MISS;
-                    end
-                end else state<=C_LOOK;
+                lookup_set_r<=lookup_set;
+                fill_way_r<=fill_way;
+                state<=C_LOOK;
             end
             C_LOOK:if(!same_request) state<=C_IDLE;
-                else if(hit0 || hit1)begin
-                    read_slot<={hit1,lookup_set};state<=C_PRIME;
+                else if(hit_any)begin
+                    read_slot<={hit_way,lookup_set_r};state<=fast_response ? C_READ0 : C_PRIME;
                 end else begin
-                    replace_slot<={!valid0[lookup_set] ? 1'b0 : !valid1[lookup_set] ? 1'b1 : next_victim[lookup_set],lookup_set};
+                    replace_slot<={replace_way,lookup_set_r};
                     state<=C_MISS;
                 end
             C_PRIME:if(!same_request)state<=C_IDLE;else state<=C_READ0;
             C_READ0:if(!same_request) state<=C_IDLE;
                 else begin low_r<=data_q;state<=C_READ1;end
             C_READ1:if(!same_request) state<=C_IDLE;
+                else if (fast_response) state<=C_IDLE;
                 else begin high_r<=data_q;state<=C_RESP;end
             C_RESP:state<=C_IDLE;
             C_MISS:if(!same_request) state<=C_IDLE;
                 else if(m_ack) begin fill_high<={m_fifth[15:8],m_q[63:32]};state<=C_FILLHI;end
-            C_FILLHI:begin
-                if(replace_slot[4])begin tags1[replace_slot[3:0]]<=address_r[19:4];valid1[replace_slot[3:0]]<=1'b1;end
-                else begin tags0[replace_slot[3:0]]<=address_r[19:4];valid0[replace_slot[3:0]]<=1'b1;end
-                next_victim[replace_slot[3:0]]<=~replace_slot[4];state<=C_IDLE;
-            end
+            C_FILLHI:state<=C_IDLE;
             default:state<=C_IDLE;
         endcase
     end
     // Requests can be withdrawn or change on an abort; no stale response is
     // admitted. A completed miss may finish its immutable fill after c_req
     // changes. Full machine/profile/ROM reset invalidates every cache entry.
-    // Keep the wide address/state predicate before the late reset/mode
-    // gate. The public Boolean request/cancel/reset timing is unchanged.
-    (* keep *) wire miss_request = state==C_MISS && same_request;
-    // M5's fresh IDLE lookup can launch a proven miss on that same cycle.
-    // Address/ownership are then latched unchanged into C_MISS; no response
-    // is accepted in IDLE and cancellation retains the existing live fence.
-    wire direct_miss=fast_admit && state==C_IDLE && c_req && !(hit0 || hit1);
-    assign m_req=enable ? (!reset && (miss_request || direct_miss)) : c_req;
-    assign m_addr=enable ? ((fast_admit && state==C_IDLE) ? c_addr : address_r) : c_addr;
-    assign c_ack=enable ? (!reset && same_request && (state==C_RESP || fill_low)) : m_ack;
-    assign c_q=enable && state==C_RESP ? {high_r[31:0],low_r[31:0]} : m_q;
-    assign c_fifth=enable && state==C_RESP ? {high_r[39:32],low_r[39:32]} : m_fifth;
+    // The bus sees only the latched address of an admitted miss. The
+    // exact current-address match remains at the acknowledgement consumer.
+    (* keep *) wire miss_request = state==C_MISS && c_req;
+    assign m_req=enable ? (!reset && miss_request) : c_req;
+    assign m_addr=enable ? address_r : c_addr;
+    // During READ1 the payload RAM has already delivered the high word.
+    // Full-size profiles consume it with the saved low word on the READ1 edge.
+    wire early_hit = fast_response && state==C_READ1;
+    wire cache_response = state==C_RESP || early_hit;
+    wire [39:0] response_high = early_hit ? data_q : high_r;
+    assign c_ack=enable ? (!reset && same_request && (cache_response || fill_low)) : m_ack;
+    assign c_q=enable && cache_response ? {response_high[31:0],low_r[31:0]} : m_q;
+    assign c_fifth=enable && cache_response ? {response_high[39:32],low_r[39:32]} : m_fifth;
+endmodule
+
+// Synchronous fill and an asynchronous lookup. C_FILLHI never consumes
+// a lookup, so the value during a same-address write is immaterial.
+module pregx_sprite_tag_mlab #(parameter int WIDTH=16) (
+    input wire clk, we,
+    input wire [4:0] write_addr, read_addr,
+    input wire [WIDTH-1:0] write_tag,
+    output wire [WIDTH-1:0] read_tag
+);
+`ifdef PREGX_SPRITE_TAG_MLAB
+    altdpram #(
+        .intended_device_family("Cyclone V"), .ram_block_type("MLAB"),
+        .width(WIDTH), .widthad(5), .numwords(32), .width_byteena(1),
+        .rdaddress_reg("UNREGISTERED"), .rdcontrol_reg("UNREGISTERED"),
+        .outdata_reg("UNREGISTERED"), .read_during_write_mode_mixed_ports("DONT_CARE")
+    ) ram (
+        .inclock(clk), .inclocken(1'b1), .outclock(1'b0), .outclocken(1'b1),
+        .wren(we), .wraddress(write_addr), .data(write_tag), .byteena(1'b1),
+        .rden(1'b1), .rdaddress(read_addr), .q(read_tag),
+        .wraddressstall(1'b0), .rdaddressstall(1'b0), .aclr(1'b0), .sclr(1'b0)
+    );
+`else
+    logic [WIDTH-1:0] tags[32];
+    always_ff @(posedge clk)
+        if (we) tags[write_addr]<=write_tag;
+    assign read_tag=tags[read_addr];
+`endif
 endmodule
 `default_nettype wire

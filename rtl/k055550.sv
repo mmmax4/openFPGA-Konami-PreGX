@@ -90,7 +90,7 @@ module k055550 #(
     wire[15:0]mc_mode={r[13][7:0],r[15][7:0]};
     wire[8:0]mc_count=r[8][7:0]==8'd2 ? {r[8][15:8],1'b0} : {1'b0,r[8][15:8]};
     logic        start;
-    logic  [7:0] cmd;
+    logic start_mass, start_copy, start_collision, start_heading;
     logic [15:0] acc_rd;                 // the last word read
 
     assign busy = start || (st != S_IDLE);
@@ -155,21 +155,28 @@ module k055550 #(
             if (wr) begin
                 if (be[1]) r[idx][15:8] <= wdata[15:8];
                 if (be[0]) r[idx][7:0]  <= wdata[7:0];
-                if ((martial ? idx==5'd12 : idx==5'd0) && be[1]) begin start <= 1'b1; cmd <= wdata[15:8]; end
+                if ((martial ? idx==5'd12 : idx==5'd0) && be[1]) begin
+                    start <= 1'b1;
+                    start_mass <= wdata[15:8]==8'h97 || wdata[15:8]==8'h9f;
+                    start_copy <= wdata[15:8]==8'h98;
+                    start_collision <= wdata[15:8]==8'ha0;
+                    start_heading <= wdata[15:8]==8'hc0;
+                end
             end
 
             case (st)
                 S_IDLE: if (start) st <= martial ? S_MC_INIT : S_DEC;
 
                 S_DEC: begin
-                    case (cmd)
-                        8'h97, 8'h9f: begin
+                    // The byte write already decoded these mutually exclusive commands.
+                    case (1'b1)
+                        start_mass: begin
                             adr <= {r[7], r[8]}; cnt <= {1'b0, r[0][7:0]} + 9'd1; tot <= '0; st <= S_MS_ACC;
                         end
-                        8'h98: st <= S_CP_INIT;
-                        8'ha0: st <= S_CL_INIT;
-                        8'hc0: st <= S_HM_INIT;
-                        default: st <= S_IDLE;           // 0x87 and anything unknown: no effect
+                        start_copy: st <= S_CP_INIT;
+                        start_collision: st <= S_CL_INIT;
+                        start_heading: st <= S_HM_INIT;
+                        default: st <= S_IDLE;
                     endcase
                 end
 

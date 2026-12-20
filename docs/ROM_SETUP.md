@@ -65,9 +65,35 @@ The builder uses pinned MAME 0.289 declarations. It checks each original member
 and reverses its transport packing for verification. The game image is
 `private/mtlchamp-m5/mtlchamp.rom`. Use fresh output paths for repeated builds.
 
-For a release or locally built Pocket package, copy the images to
-`Assets/pregx/mmmax4.pregx/gaiapols.rom` and `mystwarr.rom`, `viostorm.rom`, `metamrph.rom` and `mtlchamp.rom` on the SD. Copy the
-package's Cores, Platforms, Assets and Presets trees to the SD root and open
-**Arcade Multi → Konami pre-GX**. Choose one of the five installed games.
-Settings use independent `gaiapols.sav`, `mystwarr.sav` `viostorm.sav`, `metamrph.sav` and `mtlchamp.sav` files under
-`Saves/pregx/mmmax4.pregx/`. Preserve existing saves; no replacement is supplied.
+For Monster Maulers, place the original EAA `mmaulers.zip` in `roms/` and run:
+
+```sh
+python3 scripts/build_mmaulers_image.py
+```
+
+The builder writes `private/mmaulers-m6/mmaulers.rom` and verifies the reversible
+ROM layout, including the sprite planes and the ROZ character ordering.
+
+The Violent Storm and Metamorphic Force builders accept extra ZIP entries and chip
+files in subfolders. Each required chip must match the pinned filename, size,
+CRC32 and SHA-1. Put all required files in one ZIP when using a split MAME set.
+[Two sample MRA recipes](../tools/mra/) reproduce the same images with
+`tools/mra_build.py`.
+
+## Pocket installation
+
+Install the four runtime trees and place the generated images under
+**`Assets/pregx/mmmax4.pregx/`**, beside the game-selection JSON files.
+This is the core-specific directory used by the ROM data slot.
+
+| Game | ROM image | Save |
+| --- | --- | --- |
+| Gaiapolis | `gaiapols.rom` | `gaiapols.sav` |
+| Mystic Warriors | `mystwarr.rom` | `mystwarr.sav` |
+| Violent Storm | `viostorm.rom` | `viostorm.sav` |
+| Metamorphic Force | `metamrph.rom` | `metamrph.sav` |
+| Martial Champion | `mtlchamp.rom` | `mtlchamp.sav` |
+| Monster Maulers | `mmaulers.rom` | `mmaulers.sav` |
+
+Open **Arcade Multi → Konami pre-GX** and select an installed game. Keep
+existing save files in `Saves/pregx/mmmax4.pregx/`.

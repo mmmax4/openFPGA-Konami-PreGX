@@ -35,7 +35,7 @@ module gaia_mem #(
     input  logic        clk_sdram,      // 96 MHz, phase-shifted, drives the SDRAM clock pin
     input  logic        violent,
     input logic metam,
-    input logic martial,
+    input logic martial, maulers,
     input logic lvc_req,input logic[14:0]lvc_addr,
     output logic lvc_ack,output wire[63:0]lvc_q,
     input logic road_req,road_we,input logic[13:0]road_addr,
@@ -108,15 +108,18 @@ module gaia_mem #(
     localparam [24:0] M_SND = 25'h0200000, M_TILE = 25'h0240000,
         M_PCM = 25'h04C0000, M_SPR = 25'h08C0000, M_EEP = 25'h0DC0000;
     localparam [24:1] SD_M_PCM = 24'h140000, SD_M_SPR = 24'h340000;
+    localparam [24:0] MM_MAP = 25'h12c0000, MM_CHR = 25'h1340000, MM_EEP = 25'h14c0000;
+    localparam [24:1] SD_MM_ROZ = 24'h900000;
     (* preserve, dont_merge *) logic [24:0] image_snd, image_tile, image_end;
-    (* preserve, dont_merge *) logic load_mystic,load_road,load_metam,load_martial;
+    (* preserve, dont_merge *) logic load_mystic,load_road,load_metam,load_martial,load_maulers;
+    wire compact_image = mystic || violent || metam || martial || maulers;
     // Profile identification finishes in the prefix, long before the first
     // profile-dependent boundary. Capture static bounds outside loader decode.
     always_ff @(posedge clk) begin
-        image_snd <= (mystic || violent || metam || martial) ? M_SND : IMG_SND;
-        image_tile <= (mystic || violent || metam || martial) ? M_TILE : IMG_TILE;
-        image_end <= martial ? 25'h12c0080 : metam ? 25'h1280080 : violent ? 25'h1240080 : mystic ? (M_EEP+25'h80) : IMG_END;
-        load_mystic<=mystic || martial;load_martial<=martial;load_road<=violent || metam;load_metam<=metam;
+        image_snd <= compact_image ? M_SND : IMG_SND;
+        image_tile <= compact_image ? M_TILE : IMG_TILE;
+        image_end <= maulers ? MM_EEP+25'h80 : martial ? 25'h12c0080 : metam ? 25'h1280080 : violent ? 25'h1240080 : mystic ? (M_EEP+25'h80) : IMG_END;
+        load_mystic<=mystic || martial || maulers;load_martial<=martial;load_maulers<=maulers;load_road<=violent || metam;load_metam<=metam;
     end
     assign test_mask = metam ? 7'h6f : (mystic || violent || martial) ? 7'h67 : 7'h7f;
     // PSRAM word addresses
@@ -170,7 +173,7 @@ module gaia_mem #(
     wire  [1:0]  wbe      = hd[17:16];
     wire [15:0]  wd       = hd[15:0];
 
-    typedef enum logic [2:0] { W_IDLE, W_DEC, W_SDRAM, W_PS0, W_PS1, W_EEP, W_EEP2 } wst_t;
+    typedef enum logic [2:0] { W_IDLE, W_DEC, W_SDRAM, W_PS0, W_PS1, W_EEP, W_DROP } wst_t;
     wst_t wst;
 
     // SDRAM write client (client 1) and PSRAM writer ports
@@ -178,6 +181,11 @@ module gaia_mem #(
     logic [24:1] sd_wr_addr;
     logic        ps0_wr_req, ps0_wr_ack, ps1_wr_req, ps1_wr_ack;
     logic [22:0] ps_wr_addr;
+    // Retire only from registered dispatcher states. In particular a
+    // rejected address must not feed the MLAB read pointer through decode.
+    wire wf_retire = (wst == W_DROP) || (wst == W_EEP) ||
+                     (wst == W_SDRAM && sd_wr_ack) ||
+                     (wst == W_PS0 && ps0_wr_ack) || (wst == W_PS1 && ps1_wr_ack);
 
     always_ff @(posedge clk) begin
         dl_we_d <= dl_we;
@@ -197,6 +205,7 @@ module gaia_mem #(
                 wfifo[wf_wp[5:0]] <= wf_commit_data;
                 wf_wp <= wf_wp + 7'd1;
             end
+            if (wf_retire) wf_rp <= wf_rp + 7'd1;
             case (wst)
                 W_IDLE: if (!wf_empty) begin hd <= wf_head; wst <= W_DEC; end
                 W_DEC: begin
@@ -210,17 +219,21 @@ module gaia_mem #(
                         else if(wa < 24'h920000) begin sd_wr_addr<=24'h400000+(wa-24'h520000);sd_wr_req<=1'b1;wst<=W_SDRAM;end
                         else if(load_metam && wa<24'h940000) begin sd_wr_addr<=24'h800000+(wa-24'h920000);sd_wr_req<=1'b1;wst<=W_SDRAM;end
                         else if(wa < image_end[24:1]) begin eep_we<=wbe[1];eep_addr<={wa[6:1],1'b0};eep_data<=wd[15:8];wst<=W_EEP;end
-                        else begin wf_rp<=wf_rp+7'd1;wst<=W_IDLE;end
+                        else wst <= W_DROP;
                     end else if (load_mystic) begin
                         if (wa < M_PCM[24:1]) begin
                             sd_wr_addr <= SD_TILE + (wa - M_TILE[24:1]); sd_wr_req <= 1'b1; wst <= W_SDRAM;
                         end else if (wa < M_SPR[24:1]) begin
                             sd_wr_addr <= SD_M_PCM + (wa - M_PCM[24:1]); sd_wr_req <= 1'b1; wst <= W_SDRAM;
-                        end else if (wa < (load_martial ? 24'h960000 : M_EEP[24:1])) begin
+                        end else if (wa < ((load_martial || load_maulers) ? MM_MAP[24:1] : M_EEP[24:1])) begin
                             sd_wr_addr <= SD_M_SPR + (wa - M_SPR[24:1]); sd_wr_req <= 1'b1; wst <= W_SDRAM;
+                        end else if (load_maulers && wa < MM_CHR[24:1]) begin
+                            ps_wr_addr <= PS_MAP + 23'(wa - MM_MAP[24:1]); ps0_wr_req <= 1'b1; wst <= W_PS0;
+                        end else if (load_maulers && wa < MM_EEP[24:1]) begin
+                            sd_wr_addr <= SD_MM_ROZ + (wa - MM_CHR[24:1]); sd_wr_req <= 1'b1; wst <= W_SDRAM;
                         end else if (wa < image_end[24:1]) begin
                             eep_we <= wbe[1]; eep_addr <= {wa[6:1], 1'b0}; eep_data <= wd[15:8]; wst <= W_EEP;
-                        end else begin wf_rp<=wf_rp+7'd1;wst<=W_IDLE;end
+                        end else wst <= W_DROP;
                     end else if (wa < IMG_CHR[24:1]) begin        // tiles -> SDRAM
                         sd_wr_addr <= SD_TILE + (wa - IMG_TILE[24:1]); sd_wr_req <= 1'b1; wst <= W_SDRAM;
                     end else if (wa < IMG_MAP[24:1]) begin        // ROZ characters -> SDRAM, column-major within the tile
@@ -234,16 +247,17 @@ module gaia_mem #(
                     end else if (wa < IMG_END[24:1]) begin        // EEPROM default -> the core, a byte at a time
                         eep_we <= wbe[1]; eep_addr <= {wa[6:1], 1'b0}; eep_data <= wd[15:8];
                         wst <= W_EEP;
-                    end else begin wf_rp<=wf_rp+7'd1;wst<=W_IDLE;end // Drop this entry, then acquire the next FIFO head.
+                    end else wst <= W_DROP;
                 end
                 W_EEP: begin
                     eep_we <= wbe[0]; eep_addr <= {wa[6:1], 1'b1}; eep_data <= wd[7:0];
-                    wf_rp <= wf_rp + 7'd1; wst <= W_IDLE;
+                    wst <= W_IDLE;
                 end
-                // the acks pop the entry: the SDRAM's on completion, the PSRAM ports' on take
-                W_SDRAM: if (sd_wr_ack)  begin sd_wr_req  <= 1'b0; wf_rp <= wf_rp + 7'd1; wst <= W_IDLE; end
-                W_PS0:   if (ps0_wr_ack) begin ps0_wr_req <= 1'b0; wf_rp <= wf_rp + 7'd1; wst <= W_IDLE; end
-                W_PS1:   if (ps1_wr_ack) begin ps1_wr_req <= 1'b0; wf_rp <= wf_rp + 7'd1; wst <= W_IDLE; end
+                W_DROP: wst <= W_IDLE;
+                // The SDRAM acknowledges completion. A PSRAM port acknowledges acceptance.
+                W_SDRAM: if (sd_wr_ack)  begin sd_wr_req  <= 1'b0; wst <= W_IDLE; end
+                W_PS0:   if (ps0_wr_ack) begin ps0_wr_req <= 1'b0; wst <= W_IDLE; end
+                W_PS1:   if (ps1_wr_ack) begin ps1_wr_req <= 1'b0; wst <= W_IDLE; end
                 default: wst <= W_IDLE;
             endcase
         end
@@ -252,7 +266,7 @@ module gaia_mem #(
     // Local profile for runtime clients/packing only. Download decoding above
     // retains the original early-prefix timing; no load byte is delayed.
     (* preserve, dont_merge *) logic render_mystic, render_violent,render_metam;
-    always_ff @(posedge clk) begin render_mystic <= mystic || martial; render_violent<=violent||metam;render_metam<=metam;end
+    always_ff @(posedge clk) begin render_mystic <= mystic || martial || maulers; render_violent<=violent||metam;render_metam<=metam;end
     // --------------------------------------------------------------- SDRAM
     logic [24:1] c_addr  [6];
     logic        c_req   [6];
@@ -296,7 +310,7 @@ module gaia_mem #(
     wire [15:0]  vram_wdata_i = test_run ? t_vram_wdata : vram_wdata;
 
     mem_test #(.SHRINK(TEST_SHRINK)) u_test (
-        .clk(clk), .init(init), .martial(martial),.mystic(render_mystic), .violent(render_violent),.metam(render_metam),.lvc_req(t_lvc_req),.lvc_addr(t_lvc_addr),.lvc_ack(lvc_ack),.lvc_q(lvc_q), .ready(ready), .start(test_start), .run(test_run), .done(test_done),
+        .clk(clk), .init(init), .martial(martial),.maulers(maulers),.mystic(render_mystic), .violent(render_violent),.metam(render_metam),.lvc_req(t_lvc_req),.lvc_addr(t_lvc_addr),.lvc_ack(lvc_ack),.lvc_q(lvc_q), .ready(ready), .start(test_start), .run(test_run), .done(test_done),
         .ok(test_ok), .stable(test_stable), .vram_ok(vram_ok), .vram_bad(vram_bad),
         .dl_we(dl_we && !dl_we_d), .dl_addr(dl_addr), .dl_data(dl_data),
         .prog_req(t_prog_req), .prog_addr(t_prog_addr), .prog_ack(prog_ack), .prog_q(prog_q),
@@ -359,6 +373,7 @@ module gaia_mem #(
     // prepare stage separates arbitration from physical address arithmetic.
     logic [3:0] pending_req, descriptor_live;
     logic spr_cancel_d;
+    logic spr_early_ack;
     // Admission clears the delayed cancellation. During a transaction the
     // effective sticky live bit is D&&!cancel_d: its recurrence is exactly
     // E_next=E&&current_live. Only the B_ACK sprite consumer uses this bit.
@@ -367,6 +382,7 @@ module gaia_mem #(
         else spr_cancel_d<=!spr_req_i || spr_addr_i!=spr_addr_l;
     end
     (* keep *) wire sprite_descriptor_live=descriptor_live[1] && !spr_cancel_d;
+    wire sprite_can_ack = sprite_descriptor_live && spr_req_i && spr_addr_i==spr_addr_l;
     logic pending_starved,pending_quiet,pending_resume;
     logic grant_tile,grant_spr,grant_lvc;
     always_comb begin
@@ -455,7 +471,7 @@ module gaia_mem #(
     wire   [6:0] blk_n_now = blk_n + 7'((b_wr && bsel == 2'd2) ? 1 : 0);   // with this clock's word
     always_ff @(posedge clk) begin
         blk_wr <= 1'b0;
-        if (init) begin pending_req<='0;descriptor_live<='0;lvc_ack<=0;lvc_continuous<=0;road_rr<=0;bst <= B_IDLE; b_req <= 1'b0; tile_ack <= 1'b0; spr_ack <= 1'b0; blk_ack <= 1'b0; blk_part <= 1'b0; blk_n <= '0; forced <= 1'b0; end
+        if (init) begin pending_req<='0;descriptor_live<='0;lvc_ack<=0;lvc_continuous<=0;road_rr<=0;bst <= B_IDLE; b_req <= 1'b0; tile_ack <= 1'b0; spr_ack <= 1'b0; spr_early_ack <= 1'b0; blk_ack <= 1'b0; blk_part <= 1'b0; blk_n <= '0; forced <= 1'b0; end
         else begin
             tile_ack <= 1'b0; spr_ack <= 1'b0; blk_ack <= 1'b0;lvc_ack<=0;
             if(bst!=B_IDLE) begin
@@ -467,6 +483,7 @@ module gaia_mem #(
             if (!blk_req_i) blk_part <= 1'b0;
             case (bst)
                 B_IDLE: begin
+                    spr_early_ack <= 1'b0;
                     tile_addr_l<=tile_addr_i;spr_addr_l<=spr_addr_i;lvc_addr_l<=lvc_addr_i;
                     blk_addr_l <= blk_addr_i;
                     pending_req<={metam && lvc_req_i && !lvc_ack,blk_req_i && !blk_ack,
@@ -475,7 +492,13 @@ module gaia_mem #(
                                       spr_req_i && !spr_ack,tile_req_i && !tile_ack};
                     pending_starved<=starved;pending_quiet<=&quiet_history;
                     pending_resume<=blk_part && blk_addr_i==blk_addr_part;
-                    bst<=B_PICK;
+                    // Use the same sampled priority as B_PICK. Address
+                    // arithmetic still consumes the descriptor at B_PREP.
+                    if (maulers && !test_run && spr_req && !spr_ack &&
+                        !(tile_req && !tile_ack) && !(blk_req && !blk_ack && starved)) begin
+                        bsel<=2'd1;
+                        bst<=B_PREP;
+                    end else bst<=B_PICK;
                 end
                 B_PICK: begin
                     if (!metam && pending_req[2] && pending_starved) begin
@@ -506,11 +529,11 @@ module gaia_mem #(
                     default:begin
                         if (pending_resume) begin
                             blk_base <= blk_n[5:0];
-                            b_addr <= {4'h7,blk_addr_l[13:0],blk_n[5:0]};
+                            b_addr <= {maulers ? 4'h9 : 4'h7,blk_addr_l[13:0],blk_n[5:0]};
                             b_len<=forced && blk_n<7'd64-flen ? 10'(flen) : 10'd64-10'(blk_n);
                         end else begin
                             blk_base <= '0; blk_n <= '0;
-                            b_addr <= SD_ROZ + {4'd0,blk_addr_l[13:0],6'd0};b_len<=forced ? 10'(flen) : 10'd64;
+                            b_addr <= {maulers ? 4'h9 : SD_ROZ[24:21],blk_addr_l[13:0],6'd0};b_len<=forced ? 10'(flen) : 10'd64;
                         end
                         blk_part<=0;
                     end
@@ -521,6 +544,12 @@ module gaia_mem #(
                     if (b_wr) begin
                         if (!render_mystic) bw[{1'b0,b_idx[1:0]}] <= b_data;
                         else if (bsel != 2'd2 && b_idx < 10'd5) bw[b_idx[2:0]] <= b_data;
+                        // The five-word Maulers row and its ACK become visible
+                        // together. The SDRAM burst still retires at b_done.
+                        if (maulers && !test_run && bsel==2'd1 && b_idx==10'd4 && sprite_can_ack) begin
+                            spr_ack <= 1'b1;
+                            spr_early_ack <= 1'b1;
+                        end
                         if (bsel == 2'd2) begin blk_wr <= 1'b1; blk_idx <= blk_base + b_idx[5:0]; blk_data <= b_data; blk_n <= blk_n + 7'd1; end
                     end
                     if (b_done) begin
@@ -528,13 +557,16 @@ module gaia_mem #(
                         // a tile fetch cut short (or a forced chunk) is resumed later, without an ack
                         forced <= 1'b0;
                         if (bsel == 2'd2 && blk_n_now != 7'd64 && descriptor_live[2] && blk_req_i && blk_addr_i==blk_addr_l) begin blk_part <= 1'b1; blk_addr_part <= blk_addr_l; bst <= B_IDLE; end
+                        // An early sprite ACK has already retired this client.
+                        // Keep the controller's b_done fence for ownership.
+                        else if (bsel == 2'd1 && spr_early_ack) bst <= B_IDLE;
                         else bst <= B_ACK;
                     end
                 end
                 B_ACK: begin
                     // ack only the request that is still standing
                     if (bsel == 2'd0 && descriptor_live[0] && tile_req_i && tile_addr_i == tile_addr_l) tile_ack <= 1'b1;
-                    if (bsel == 2'd1 && sprite_descriptor_live && spr_req_i  && spr_addr_i  == spr_addr_l)  spr_ack  <= 1'b1;
+                    if (bsel == 2'd1 && !spr_early_ack && sprite_can_ack) spr_ack <= 1'b1;
                     if (bsel == 2'd2 && descriptor_live[2] && blk_req_i  && blk_addr_i  == blk_addr_l)  blk_ack  <= 1'b1;
                     if(bsel==2'd3 && descriptor_live[3] && metam && lvc_continuous && lvc_req_i && lvc_addr_i==lvc_addr_l)lvc_ack<=1;
                     bst <= B_IDLE;
@@ -556,7 +588,7 @@ module gaia_mem #(
         .SDRAM_nCS(dram_cs_n_unused), .SDRAM_nWE(dram_we_n), .SDRAM_nRAS(dram_ras_n), .SDRAM_nCAS(dram_cas_n),
         .SDRAM_CKE(dram_cke), .SDRAM_CLK(dram_clk),
         .c_addr(c_addr), .c_req(c_req), .c_we(c_we), .c_wdata(c_wdata), .c_be(c_be), .c_ack(c_ack), .rdata(sd_rdata),
-        .b_addr(b_addr), .b_len(b_len), .b_req(b_req), .b_abort(b_abort), .b_wr(b_wr), .b_idx(b_idx), .b_data(b_data), .b_done(b_done),
+        .b_dense(maulers && !test_run && bsel==2'd1), .b_addr(b_addr), .b_len(b_len), .b_req(b_req), .b_abort(b_abort), .b_wr(b_wr), .b_idx(b_idx), .b_data(b_data), .b_done(b_done),
         .b_we(1'b0), .b_wdata(16'd0), .b_be(2'b00), .b_widx(b_widx)
     );
 
@@ -834,7 +866,7 @@ module mem_test #(
     input  logic        clk,
     input  logic        init,
     input  logic        mystic,
-    input  logic        violent,metam,martial,
+    input  logic        violent,metam,martial,maulers,
     output logic lvc_req,output logic[14:0]lvc_addr,
     input logic lvc_ack,input logic[63:0]lvc_q,
     input  logic        ready,
@@ -859,8 +891,8 @@ module mem_test #(
     // The ROM profile is stable throughout download/test. A local launch
     // register removes the global profile fanout from the test datapath;
     // identification is long settled before any profile-dependent boundary.
-    (* preserve, dont_merge *) logic test_mystic, test_violent,test_metam,test_martial;
-    always_ff @(posedge clk) begin test_mystic<=mystic;test_martial<=martial;test_violent<=violent;test_metam<=metam;end
+    (* preserve, dont_merge *) logic test_mystic, test_violent,test_metam,test_martial,test_maulers;
+    always_ff @(posedge clk) begin test_mystic<=mystic;test_martial<=martial;test_violent<=violent;test_metam<=metam;test_maulers<=maulers;end
     localparam [24:0] IMG_SND  = 25'h0300000, IMG_TILE = 25'h0340000;
     localparam [24:0] IMG_CHR  = 25'h0540000, IMG_MAP  = 25'h06C0000, IMG_PCM  = 25'h0760000;
     localparam [24:0] IMG_SPR  = 25'h0B60000, IMG_EEP  = 25'h1360000;
@@ -868,17 +900,16 @@ module mem_test #(
     wire [24:0] image_tile = (test_mystic || test_violent) ? 25'h0240000 : IMG_TILE;
     wire [24:0] image_pcm = test_violent ? 25'h0640000 : test_mystic ? 25'h04C0000 : IMG_PCM;
     wire [24:0] image_spr = test_violent ? 25'h0a40000 : test_mystic ? 25'h08C0000 : IMG_SPR;
-    wire [24:0] image_eep = test_martial ? 25'h12c0000 : test_metam ? 25'h1280000 : test_violent ? 25'h1240000 : test_mystic ? 25'h0DC0000 : IMG_EEP;
-    wire[24:0]image_spr_end=test_metam ? 25'h1240000 : image_eep;
+    wire [24:0] image_eep = test_maulers ? 25'h14c0000 : test_martial ? 25'h12c0000 : test_metam ? 25'h1280000 : test_violent ? 25'h1240000 : test_mystic ? 25'h0DC0000 : IMG_EEP;
+    wire [24:0] image_spr_end = test_maulers ? 25'h12c0000 : test_metam ? 25'h1240000 : image_eep;
+    wire [24:0] image_chr = test_maulers ? 25'h1340000 : IMG_CHR;
+    wire [24:0] image_map = test_maulers ? 25'h12c0000 : IMG_MAP;
+    wire has_roz = test_maulers || !(test_mystic || test_violent);
     // accesses per region, in each port's unit
     localparam [22:0] N_PROG = 23'h180000, N_SND = 23'h040000, N_TILE = 23'h080000, N_CHR = 23'h003000;   // chr: 64-word tiles
     localparam [22:0] N_MAP  = 23'h050000, N_PCM = 23'h400000, N_SPR  = 23'h100000;
 
-    // the sums as the image arrives (a new image restarts them), in three
-    // stages -- the byte, its region as a one-hot, the add -- since bytes
-    // come at least eight clocks apart and the region compares plus the
-    // add missed 96 MHz as one path from the loader's registers
-    logic [23:0] lsum [7];
+    // Capture the byte and decode its region ahead of the checksum RAM.
     logic        b1_we, b1_first, b2_we, b2_first;
     logic [24:0] b1_addr;
     logic  [7:0] b1_data, b2_data;
@@ -890,14 +921,11 @@ module mem_test #(
         b2_sel[0] <= (b1_addr < image_snd);
         b2_sel[1] <= (b1_addr >= image_snd) && (b1_addr < image_tile);
         b2_sel[2] <= (b1_addr >= image_tile) && (b1_addr < ((test_mystic || test_violent) ? image_pcm : IMG_CHR));
-        b2_sel[3] <= test_metam ? (b1_addr>=25'h1240000 && b1_addr<image_eep) : (!(test_mystic || test_violent) && (b1_addr >= IMG_CHR) && (b1_addr < IMG_MAP));
-        b2_sel[4] <= !(test_mystic || test_violent) && (b1_addr >= IMG_MAP) && (b1_addr < IMG_PCM);
+        b2_sel[3] <= test_metam ? (b1_addr>=25'h1240000 && b1_addr<image_eep) :
+            has_roz && b1_addr >= image_chr && b1_addr < (test_maulers ? image_eep : image_map);
+        b2_sel[4] <= has_roz && b1_addr >= image_map && b1_addr < (test_maulers ? image_chr : IMG_PCM);
         b2_sel[5] <= (b1_addr >= image_pcm) && (b1_addr < image_spr);
         b2_sel[6] <= (b1_addr >= image_spr) && (b1_addr < image_spr_end);
-        for (int i = 0; i < 7; i++) begin
-            if (init || b2_first) lsum[i] <= (i == 0 && b2_first) ? 24'(b2_data) : '0;
-            else if (b2_we && b2_sel[i]) lsum[i] <= lsum[i] + 24'(b2_data);
-        end
     end
 
     // the read-back
@@ -908,14 +936,44 @@ module mem_test #(
     logic        pass;
     logic [22:0] idx;
     logic [23:0] acc;
-    // The second pass reads a region only after the first pass has written
-    // its checksum. Prefetch during T_REQ/T_SUM with the same stable index.
-    (* ramstyle = "MLAB, no_rw_check" *) logic [23:0] first_pass_sum [8];
-    logic [23:0] first_pass_q;
+    // Use the two halves of one MLAB array for the downloaded sums and
+    // first-pass sums. Valid bits clear a new image without resetting the
+    // RAM. gaia_mem supplies rising-edge strobes, at least two clocks
+    // apart, so a byte's update precedes the next read of the same region.
+    (* ramstyle = "MLAB, no_rw_check" *) logic [23:0] checksum [16];
+    wire [2:0] b2_region = { |b2_sel[6:4], b2_sel[6] || b2_sel[3] || b2_sel[2],
+                             b2_sel[5] || b2_sel[3] || b2_sel[1] };
+    wire sum_load = b2_first || (!init && b2_we && |b2_sel);
+    logic [6:0] sum_known;
+    logic load_q, sum_known_q;
+    logic [2:0] load_region;
+    logic [7:0] load_byte;
+    logic [23:0] sum_q;
+    wire first_pass_save = !init && st == T_NEXT && !pass;
+    wire [3:0] sum_rd_addr = sum_load ? {1'b0, b2_region} : {pass, region};
+    wire [3:0] sum_wr_addr = first_pass_save ? {1'b1, region} : {1'b0, load_region};
+    wire [23:0] sum_wr_data = first_pass_save ? acc :
+        (sum_known_q ? sum_q : 24'd0) + 24'(load_byte);
     always_ff @(posedge clk) begin
-        if(!init && st==T_NEXT && !pass) first_pass_sum[region] <= acc;
-        first_pass_q <= first_pass_sum[region];
+        sum_q <= checksum[sum_rd_addr];
+        if (load_q || first_pass_save) checksum[sum_wr_addr] <= sum_wr_data;
+        load_q <= sum_load;
+        load_region <= b2_region;
+        load_byte <= b2_data;
+        sum_known_q <= !b2_first && sum_known[b2_region];
+        if (init || b2_first) sum_known <= {6'd0, b2_first};
+        else if (sum_load) sum_known[b2_region] <= 1'b1;
     end
+    // Standard loader and memory-test arbitration keeps writeback and
+    // diagnostic comparison disjoint.
+    // synthesis translate_off
+    always_ff @(posedge clk) begin
+        if (sum_load && (!$onehot(b2_sel) || load_q))
+            $fatal(1,"Invalid checksum byte region or cadence");
+        if ((st == T_NEXT) && !init && (sum_load || load_q))
+            $fatal(1,"Checksum test overlaps the image loader");
+    end
+    // synthesis translate_on
     logic        start_d;
     logic [16:0] vbad;                  // bad tile RAM words, counted in full
     logic [11:0] bytes_r;
@@ -950,9 +1008,10 @@ module mem_test #(
         idx==((23'h100000 >> SHRINK)-23'd1) : idx==((N_TILE >> SHRINK)-23'd1);
     assign terminal_match[3] = test_metam ?
         idx==((23'h008000 >> SHRINK)-23'd1) : idx==((N_CHR >> SHRINK)-23'd1);
-    assign terminal_match[4] = idx==((N_MAP >> SHRINK)-23'd1);
+    assign terminal_match[4] = test_maulers ?
+        idx==((23'h040000 >> SHRINK)-23'd1) : idx==((N_MAP >> SHRINK)-23'd1);
     assign terminal_match[5] = idx==((N_PCM >> SHRINK)-23'd1);
-    assign terminal_match[6] = test_martial ? idx==((23'h100000 >> SHRINK)-23'd1) :
+    assign terminal_match[6] = (test_martial || test_maulers) ? idx==((23'h100000 >> SHRINK)-23'd1) :
         test_mystic ? idx==((23'h080000 >> SHRINK)-23'd1) : idx==((N_SPR >> SHRINK)-23'd1);
     logic last_hit;
     always_comb begin
@@ -970,8 +1029,8 @@ module mem_test #(
     assign snd_req  = run && st == T_REQ && region_onehot[1];  assign snd_addr  = idx[17:0];
     assign tile_req = run && st == T_REQ && region_onehot[2];  assign tile_addr = idx[19:0];
     assign lvc_req=run && st==T_REQ && region_onehot[3] && test_metam;assign lvc_addr=idx[14:0];
-    assign blk_req  = run && st == T_REQ && region_onehot[3] && !(test_mystic || test_violent);  assign blk_addr  = idx[15:0];
-    assign map_req  = run && st == T_REQ && region_onehot[4] && !(test_mystic || test_violent);  assign map_addr  = {idx[18:0], 1'b0};
+    assign blk_req  = run && st == T_REQ && region_onehot[3] && has_roz;  assign blk_addr  = idx[15:0];
+    assign map_req  = run && st == T_REQ && region_onehot[4] && has_roz;  assign map_addr  = {idx[18:0], 1'b0};
     assign pcm_req  = run && st == T_REQ && region_onehot[5];  assign pcm_addr  = idx[21:0];
     assign spr_req  = run && st == T_REQ && region_onehot[6];  assign spr_addr  = idx[19:0];
     // the tile RAM pattern: every address bit in both bytes
@@ -981,7 +1040,7 @@ module mem_test #(
     assign vram_addr  = idx[15:0];
     assign vram_wdata = (st == T_VZ) ? 16'd0 : vpat;
 
-    wire absent_region=(test_mystic || test_violent) && (region==3'd4 || (region==3'd3 && !test_metam));
+    wire absent_region=!has_roz && (region==3'd4 || (region==3'd3 && !test_metam));
     always_ff @(posedge clk) begin
         start_d <= start;
         for(int p=0; p<5; p++)
@@ -1007,8 +1066,8 @@ module mem_test #(
             // stages drain, including a last streamed blk_wr adjacent to ACK.
             T_SUM: if(!sample_pend && !add_pend)st<=T_NEXT;
             T_NEXT: begin
-                if (!pass) ok[region] <= !absent_region && (acc == lsum[region]);
-                else stable[region] <= !absent_region && (acc == first_pass_q);
+                if (!pass) ok[region] <= !absent_region && (acc == (sum_known[region] ? sum_q : 24'd0));
+                else stable[region] <= !absent_region && (acc == sum_q);
                 acc <= '0; idx <= '0; st <= T_REQ;
                 if (region != 3'd6) begin region <= region + 3'd1; region_onehot <= region_onehot << 1; end
                 else if (!pass) begin pass <= 1'b1; region <= 3'd0; region_onehot <= 7'b0000001; end

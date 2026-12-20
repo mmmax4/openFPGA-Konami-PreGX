@@ -1,0 +1,36 @@
+<?xml version="1.0" ?>
+<misterromdescription>
+  <name>Metamorphic Force (ver EAA)</name>
+  <setname>metamrph</setname>
+  <rbf>bitstream</rbf>
+  <year>1993</year>
+  <manufacturer>Konami</manufacturer>
+  <rom index="0" zip="metamrph.zip" md5="f140295efa126fb1de355225d3112a7e" type="merged">
+    <interleave output="16">
+      <part name="224eaa01.15h" crc="30962c2b" map="10"/>
+      <part name="224eaa02.15f" crc="e314330a" map="01"/>
+    </interleave>
+    <part repeat="0x80000">00</part>
+    <interleave output="16">
+      <part name="224a03" crc="a5bedb01" map="10"/>
+      <part name="224a04" crc="ada53ba4" map="01"/>
+    </interleave>
+    <part name="224a05" crc="4b4c985c"/>
+    <interleave output="32">
+      <part name="224a09" crc="1931afce" map="0012"/>
+      <part name="224a08" crc="dc94d53a" map="1200"/>
+    </interleave>
+    <part repeat="0x200000">00</part>
+    <part name="224a06" crc="972f6abe"/>
+    <part name="224a07" crc="61b2f97a"/>
+    <part repeat="0x100000">00</part>
+    <interleave output="64">
+      <part name="224a10" crc="161287f0" map="00000021"/>
+      <part name="224a11" crc="df5960e1" map="00002100"/>
+      <part name="224a12" crc="ca72a4b3" map="00210000"/>
+      <part name="224a13" crc="86b58feb" map="21000000"/>
+    </interleave>
+    <part name="224a14" crc="3c79b404"/>
+    <part name="metamrph.nv" crc="2c51229a"/>
+  </rom>
+</misterromdescription>

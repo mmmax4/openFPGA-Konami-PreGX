@@ -16,7 +16,7 @@ module gaia_sound #(
     input  logic        reset,
     input  logic        violent,
     input logic metam,
-    input logic martial,
+    input logic martial, maulers,
     input  logic        mystic,         // stable board profile through reset/run
     input  logic        cen_8m,
     input  logic        cen_48k,
@@ -185,13 +185,13 @@ module gaia_sound #(
         .GAIN_Q14_METAM({16'h7333,16'h7333,16'h7333,16'h7333,16'h3333,16'h3333,16'h3333,16'h3333}),
         .GAIN_Q14_VIO({16'h8000,16'h8000,16'h8000,16'h8000,16'h4000,16'h4000,16'h4000,16'h4000}),
         .GAIN_Q14_ALT({16'h8000,16'h8000,16'h8000,16'h8000,16'h3333,16'h3333,16'h3333,16'h3333})) u_k1 (
-        .clk(clk), .reset(reset), .cen_48k(cen_48k), .gain_martial(martial),.gain_metam(metam),.gain_alt(mystic), .gain_vio(violent),
+        .clk(clk), .reset(reset), .cen_48k(cen_48k), .gain_martial(martial),.gain_metam(metam),.gain_alt(mystic), .gain_vio(violent),.gain_maulers(maulers),
         .cs(1'b1), .wr(mem_wr && write_sel_k1), .rd(mem_rd && sel_k1), .addr(A[9:0]), .wdata(cpu_do), .rdata(k1_q), .rd_stall(k1_stall),
         .rom_req(p1_req), .rom_addr(p1_addr), .rom_ack(p1_ack), .rom_q(pcm_q),
         .timer_out(timer1), .snd_l(l1), .snd_r(r1)
     );
     k054539 #(.HEXDIR(HEXDIR),.GAIN_Q14_METAM({8{16'h3333}}), .GAIN_Q14_ALT({8{16'h2000}})) u_k2 (
-        .clk(clk), .reset(reset || martial), .cen_48k(cen_48k), .gain_martial(martial),.gain_metam(metam),.gain_alt(mystic), .gain_vio(violent),
+        .clk(clk), .reset(reset || martial), .cen_48k(cen_48k), .gain_martial(martial),.gain_metam(metam),.gain_alt(mystic), .gain_vio(violent),.gain_maulers(1'b0),
         .cs(1'b1), .wr(mem_wr && write_sel_k2), .rd(mem_rd && sel_k2), .addr(A[9:0]), .wdata(cpu_do), .rdata(k2_q), .rd_stall(k2_stall),
         .rom_req(p2_req), .rom_addr(p2_addr), .rom_ack(p2_ack), .rom_q(pcm_q),
         .timer_out(timer2), .snd_l(l2), .snd_r(r2)

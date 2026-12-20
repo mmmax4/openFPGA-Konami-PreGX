@@ -8,11 +8,12 @@
     "mystwarr",
     "viostorm",
     "metamrph",
-    "mtlchamp"
+    "mtlchamp",
+    "mmaulers"
   ],
   "master_sha256": "0024f3db3f656aabb4db150dde8f240207b880ad5fa84163bd07127d99888274",
-  "source_sha256": "4e6894374d6fd7ac31fcc4f66afb10a6957b0f1a781ad9d8f2e38c127f92772d",
-  "native_sha256": "b02d6531193f8990a9e5a64abe8db807b29fd3287a1e191ed2dabff0d14d28ed",
+  "source_sha256": "0024f3db3f656aabb4db150dde8f240207b880ad5fa84163bd07127d99888274",
+  "native_sha256": "ac55c683e9ec4731c7eb4945d8e479be6e72a61026babcaf0287d05da86504b6",
   "original_slots": {
     "gaiapols": "upper left, including existing KONAMI box",
     "mystwarr": "center, existing crest and bottom subtitle",

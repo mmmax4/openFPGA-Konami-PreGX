@@ -163,6 +163,7 @@ module k053250_lvc #(
     // map_scrollx = (short)(regs0 << 8 | regs1) - offx, map_scrolly likewise
     wire signed [19:0] msx = 20'($signed({rg[0], rg[1]})) - 20'(OFFX);
     wire signed [19:0] msy = 20'($signed({rg[2], rg[3]})) - 20'(OFFY);
+    wire signed [16:0] msx_short = msx[16:0];
 
     localparam int XMAX = ABS_X0 + VIS_W - 1;        // 311
     localparam int YMAX = ABS_Y0 + VIS_H - 1;        // 238
@@ -274,6 +275,7 @@ module k053250_lvc #(
     logic [3:0]  u_pen;
     logic        n_skip;             // the normal orientation's scanline is rejected
     logic signed [19:0] n_scroll;
+    logic signed [16:0] row_scroll_adjust;
     logic [15:0] n_zoom; logic [10:0] n_base; logic [4:0] n_color;
     logic [15:0] w0, w1, w2;
     logic signed [15:0] scroll_word;
@@ -476,14 +478,19 @@ module k053250_lvc #(
                         // normal orientation: the row's four words (a clock behind the address)
                         R_W0: begin fr_a <= {n_entry, 2'd1}; r <= R_W1; end
                         R_W1: begin fr_a <= {n_entry, 2'd2}; w0 <= fr_q; r <= R_W2; end
-                        R_W2: begin fr_a <= {n_entry, 2'd3}; w1 <= fr_q; r <= R_W3; end
+                        R_W2: begin
+                            fr_a <= {n_entry, 2'd3}; w1 <= fr_q; r <= R_W3;
+                            // The scroll registers are already frozen for this
+                            // row. Prepare the signed X offset during the reads.
+                            row_scroll_adjust <= fx_c ? -msx_short : msx_short;
+                        end
                         R_W3: begin w2 <= fr_q; r <= R_PRM; end
                         R_PRM: begin scroll_word <= $signed(fr_q); r <= R_SCROLL; end
                         R_SCROLL: begin : prm
                             logic signed [19:0] sc;
                             sc = 20'(scroll_word);
                             if (wrap500_c && scroll_word >= 16'sh0500) sc = sc - 20'sd2048;
-                            sc = sc + (fx_c ? -msx : msx);
+                            sc = sc + 20'(row_scroll_adjust);
                             n_scroll <= sc; n_zoom <= w2; n_base <= w1[10:0]; n_color <= w0[4:0];
                             n_skip <= (w0 == 16'hffff) || (w0[7:0] == 8'd0 && w1 == 16'd0);
                             r <= R_U1;

@@ -1,0 +1,30 @@
+<?xml version="1.0" ?>
+<misterromdescription>
+  <name>Violent Storm (ver EAC)</name>
+  <setname>viostorm</setname>
+  <rbf>bitstream</rbf>
+  <year>1993</year>
+  <manufacturer>Konami</manufacturer>
+  <rom index="0" zip="viostorm.zip" md5="fecb5cdbefac920ea54eb7c86216bb5c" type="merged">
+    <interleave output="16">
+      <part name="168eac01.15h" crc="9f6b5c81" map="10"/>
+      <part name="168eac02.15f" crc="126ecf03" map="01"/>
+    </interleave>
+    <part repeat="0x100000">00</part>
+    <part name="168a05.7c" crc="507fb3eb"/>
+    <part name="168a05.7c" crc="507fb3eb"/>
+    <interleave output="32">
+      <part name="168a09.1h" crc="1b34a881" map="0012"/>
+      <part name="168a08.1k" crc="db0ce743" map="1200"/>
+    </interleave>
+    <part name="168a06.1c" crc="25404fd7"/>
+    <part name="168a07.1e" crc="fdbbf8cc"/>
+    <interleave output="64">
+      <part name="168a10.22k" crc="bd2bbdea" map="00000021"/>
+      <part name="168a11.19k" crc="7a57c9e7" map="00002100"/>
+      <part name="168a12.20k" crc="b6b1c4ef" map="00210000"/>
+      <part name="168a13.17k" crc="cdec3650" map="21000000"/>
+    </interleave>
+    <part name="viostorm.nv" crc="3cb1c96c"/>
+  </rom>
+</misterromdescription>

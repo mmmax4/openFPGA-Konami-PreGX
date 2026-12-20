@@ -6,7 +6,8 @@
 `default_nettype none
 module pregx_rgb_line #(
     parameter int WIDTH = 288,
-    parameter int AW = 9
+    parameter int AW = 9,
+    parameter bit COMPOSITOR_STREAMS = 1'b0
 ) (
     input logic clk, reset,
     input logic violent,
@@ -83,12 +84,12 @@ module pregx_rgb_line #(
     logic [2:0] source0;
     logic [10:0] pen0;
     logic resolving, have_foreground;
-    logic [AW-1:0] foreground_min, foreground_max, resolve_x;
+    logic [AW-1:0] foreground_min, foreground_max, resolve_x, resolve_next_x;
     typedef enum logic [1:0] {RP_PRIME,RP_FEED,RP_DRAIN} resolve_state_t;
     resolve_state_t resolve_state;
     wire resolve_issue=resolving && resolve_state==RP_FEED;
     wire [AW-1:0] read_x=resolving ?
-        ((resolve_issue && resolve_x<foreground_max) ? resolve_x+1'b1 : resolve_x) : fragment_x;
+        ((resolve_issue && resolve_x<foreground_max) ? resolve_next_x : resolve_x) : fragment_x;
     logic [23:0] resolve_dst0;
     logic [39:0] resolve_state0;
     logic [15:0] resolve_meta0;
@@ -118,7 +119,15 @@ module pregx_rgb_line #(
     wire resolve_visible=color_q[37] && state_q[35:28]<state_q[23:16];
     // Invisible final candidates perform no palette/RMW command. Keep the
     // memory walk at oneX/clock but avoid artificial pending drain bubbles.
-    wire accept = ((resolve_issue && resolve_visible) || (fragment_valid && fragment_ready)) && !reset;
+    // The compositor drains before each unique, in-range tile run. Its
+    // object fragments use the same X on the probe and admission ports.
+    wire input_ready = COMPOSITOR_STREAMS ? (fragment_tile ? stream_ready : probe_ready) : fragment_ready;
+    wire accept = ((resolve_issue && resolve_visible) || (fragment_valid && input_ready)) && !reset;
+    // synthesis translate_off
+    always_ff @(posedge clk)
+        if (COMPOSITOR_STREAMS && !reset && fragment_valid && input_ready != fragment_ready)
+            $fatal(1,"Compositor stream disagrees with RGB admission");
+    // synthesis translate_on
     assign palette_addr = resolving ? color_q[34:24] : fragment_pen;
     assign busy = clearing || (|pending) || resolving;
 
@@ -147,6 +156,7 @@ module pregx_rgb_line #(
         (pri0==state_q[35:28] &&
          ((source0==3'd4 && state_q[38:36]==3'd4) ||
           source_rank(source0)>source_rank(state_q[38:36])));
+    wire visible_foreground = foreground_wins && pri0<state_q[23:16];
     wire opaque_wins = pri0<state_q[23:16] ||
         (pri0==state_q[23:16] &&
          ((source0==3'd4 && state_q[27:25]==3'd4) ||
@@ -173,7 +183,7 @@ module pregx_rgb_line #(
             end else if(shadow0) begin
                 next_state[15:0]={z0,pri0};
             end else if(foreground0) begin
-                write_allowed=foreground_wins && pri0<state_q[23:16];
+                write_allowed=visible_foreground;
                 next_state[35:28]=pri0;next_state[38:36]=source0;
                 next_meta={2'd0,1'b1,mix0,pen0};
             end else begin
@@ -208,12 +218,16 @@ module pregx_rgb_line #(
         end else begin
             if(martial && finish && !resolving && !clearing && !(|pending) && have_foreground) begin
                 resolving<=1'b1;resolve_state<=RP_PRIME;resolve_x<=foreground_min;
+                resolve_next_x<=foreground_min+1'b1;
             end
             if(resolving) case(resolve_state)
                 RP_PRIME:resolve_state<=RP_FEED;
                 RP_FEED:begin
                     if(resolve_x==foreground_max)resolve_state<=RP_DRAIN;
-                    else resolve_x<=resolve_x+1'b1;
+                    else begin
+                        resolve_x<=resolve_next_x;
+                        resolve_next_x<=resolve_next_x+1'b1;
+                    end
                 end
                 // A sole pending[3] commits its final RAMwrite on this edge.
                 RP_DRAIN:if(!( |pending[2:0]))resolving<=1'b0;
@@ -223,7 +237,7 @@ module pregx_rgb_line #(
             // never become visible: subsequent opaque priorities only improve.
             // Bound the final pass by accepted visible candidates, not every
             // admitted source fragment (including equal-priority hidden ones).
-            if(pending[0] && !resolve0 && martial && foreground0 && !shadow0 && write_allowed) begin
+            if(pending[0] && !resolve0 && martial && foreground0 && !shadow0 && visible_foreground) begin
                 if(!have_foreground)begin foreground_min<=addresses[0];foreground_max<=addresses[0];end
                 else begin
                     if(addresses[0]<foreground_min)foreground_min<=addresses[0];

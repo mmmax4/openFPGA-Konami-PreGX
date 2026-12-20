@@ -40,7 +40,7 @@ module k056832_tilemap #(
     input  logic        reset,
     input  logic        violent,
     input logic metam,
-    input logic martial,
+    input logic martial, maulers,
     input  logic        mystic,       // stable profile: five planes,288px at x24
 
     // Begin rendering the line that is displayed next. `line` is its raster y.
@@ -80,10 +80,10 @@ module k056832_tilemap #(
 );
     // Profile settles long before any line is released. Keep the render
     // decoders local instead of driving them through the board-wide net.
-    (* preserve, dont_merge *) logic render_mystic, render_violent,render_metam,render_martial,render_family;
+    (* preserve, dont_merge *) logic render_mystic, render_violent,render_metam,render_martial,render_maulers,render_family;
     always_ff @(posedge clk) begin
-        render_mystic<=mystic || martial;render_martial<=martial;render_violent<=violent;render_metam<=metam;
-        render_family<=mystic || violent || metam || martial;
+        render_mystic<=mystic || martial || maulers;render_martial<=martial;render_violent<=violent;render_metam<=metam;render_maulers<=maulers;
+        render_family<=mystic || violent || metam || martial || maulers;
     end
     // ------------------------------------------------------------- registers
     // flip/palette bit split, k056832_device::get_tile_info
@@ -117,14 +117,14 @@ module k056832_tilemap #(
     localparam logic[11:0] M4_X_ORIGIN[4]='{12'd22,12'd20,12'd18,12'd17};
     localparam logic signed[9:0] M5_OFFS_X[4]='{-10'sd6,-10'sd4,-10'sd2,-10'sd1};
     localparam logic[11:0] M5_X_ORIGIN[4]='{12'd38,12'd36,12'd34,12'd33};
-    wire page_native=render_metam || render_martial;
+    wire page_native=render_metam || render_martial || render_maulers;
     wire[8:0]line_a=render_metam ? line-9'd2 : line;
-    wire flip_y=(render_metam || render_martial) && regs[0][5];
+    wire flip_y=page_native && regs[0][5];
     wire signed[10:0]corr_y=regs[30][10:0];
-    wire [11:0] layer_x_origin = render_martial ? layer12(M5_X_ORIGIN[0],M5_X_ORIGIN[1],M5_X_ORIGIN[2],M5_X_ORIGIN[3]) : render_metam ? layer12(M4_X_ORIGIN[0],M4_X_ORIGIN[1],M4_X_ORIGIN[2],M4_X_ORIGIN[3]) : render_violent
+    wire [11:0] layer_x_origin = render_martial ? layer12(M5_X_ORIGIN[0],M5_X_ORIGIN[1],M5_X_ORIGIN[2],M5_X_ORIGIN[3]) : (render_metam || render_maulers) ? layer12(M4_X_ORIGIN[0],M4_X_ORIGIN[1],M4_X_ORIGIN[2],M4_X_ORIGIN[3]) : render_violent
         ? (render_mystic ? layer12(MW_VS_X_ORIGIN[0],MW_VS_X_ORIGIN[1],MW_VS_X_ORIGIN[2],MW_VS_X_ORIGIN[3]) : layer12(VS_X_ORIGIN[0],VS_X_ORIGIN[1],VS_X_ORIGIN[2],VS_X_ORIGIN[3]))
         : (render_mystic ? layer12(MW_X_ORIGIN[0],MW_X_ORIGIN[1],MW_X_ORIGIN[2],MW_X_ORIGIN[3]) : layer12(GX_X_ORIGIN[0],GX_X_ORIGIN[1],GX_X_ORIGIN[2],GX_X_ORIGIN[3]));
-    wire signed [9:0] layer_offs_x = render_martial ? layer10(M5_OFFS_X[0],M5_OFFS_X[1],M5_OFFS_X[2],M5_OFFS_X[3]) : render_metam ? layer10(M4_OFFS_X[0],M4_OFFS_X[1],M4_OFFS_X[2],M4_OFFS_X[3]) : render_violent ? layer10(VS_OFFS_X[0],VS_OFFS_X[1],VS_OFFS_X[2],VS_OFFS_X[3]) : render_mystic ? layer10(MW_OFFS_X[0],MW_OFFS_X[1],MW_OFFS_X[2],MW_OFFS_X[3]) : layer10(OFFS_X[0],OFFS_X[1],OFFS_X[2],OFFS_X[3]);
+    wire signed [9:0] layer_offs_x = render_martial ? layer10(M5_OFFS_X[0],M5_OFFS_X[1],M5_OFFS_X[2],M5_OFFS_X[3]) : (render_metam || render_maulers) ? layer10(M4_OFFS_X[0],M4_OFFS_X[1],M4_OFFS_X[2],M4_OFFS_X[3]) : render_violent ? layer10(VS_OFFS_X[0],VS_OFFS_X[1],VS_OFFS_X[2],VS_OFFS_X[3]) : render_mystic ? layer10(MW_OFFS_X[0],MW_OFFS_X[1],MW_OFFS_X[2],MW_OFFS_X[3]) : layer10(OFFS_X[0],OFFS_X[1],OFFS_X[2],OFFS_X[3]);
     wire signed [9:0] layer_offs_y = render_family ? 10'sd0 : layer10(OFFS_Y[0],OFFS_Y[1],OFFS_Y[2],OFFS_Y[3]);
 
     wire flip_global = |regs[0][5:4];
@@ -201,12 +201,12 @@ module k056832_tilemap #(
     logic [ROW_CACHE_ENTRIES-1:0] row_cache_valid;
     logic [2:0] row_cache_replace;
     (* ramstyle = "logic" *) logic [18:0] row_cache_tag [ROW_CACHE_ENTRIES];
-    (* ramstyle = "logic" *) logic [31:0] row_cache_data [ROW_CACHE_ENTRIES];
-    (* ramstyle = "logic" *) logic [7:0] row_cache_fifth [ROW_CACHE_ENTRIES];
+    (* ramstyle = "MLAB, no_rw_check" *) logic [39:0] row_cache_payload [ROW_CACHE_ENTRIES];
     logic [ROW_CACHE_ENTRIES-1:0] row_cache_hits;
     logic [ROW_CACHE_ENTRIES-1:0] normal_row_hits, reversed_row_hits;
-    logic [31:0] row_cache_selected;
-    logic [7:0] row_cache_selected_fifth;
+    logic [2:0] row_cache_select;
+    logic [39:0] row_cache_q;
+    logic row_from_cache;
     // Compare the incoming code and both row choices as it enters R_REQ.
     // Tag storage holds through that edge. Choose the mask using the live
     // flip bit in R_REQ, on the same edge as the ROM address selection.
@@ -217,14 +217,29 @@ module k056832_tilemap #(
         end
     end
     always_comb begin
-        row_cache_hits='0;
-        row_cache_selected='0;row_cache_selected_fifth='0;
+        row_cache_hits = attr_yflip ? reversed_row_hits : normal_row_hits;
+        row_cache_select = '0;
         for(int c=0;c<ROW_CACHE_ENTRIES;c++) begin
-            row_cache_hits[c] = attr_yflip ? reversed_row_hits[c] : normal_row_hits[c];
-            row_cache_selected |= row_cache_data[c] & {32{row_cache_hits[c]}};
-            row_cache_selected_fifth |= row_cache_fifth[c] & {8{row_cache_hits[c]}};
+            row_cache_select |= 3'(c) & {3{row_cache_hits[c]}};
         end
     end
+    wire cache_rows = render_violent || render_metam || render_martial || render_maulers;
+    wire row_cache_hit = cache_rows && |row_cache_hits;
+    // R_REQ issues the synchronous payload read; R_HOLD hands its result
+    // to E on the original cycle. Hold the read through emission stalls.
+    // R_WAIT is the only writer, so no collision result is consumed.
+    always_ff @(posedge clk) begin
+        if (!reset && !line_start && st == S_RUN) begin
+            if (rst == R_REQ && row_cache_hit) row_cache_q <= row_cache_payload[row_cache_select];
+            if (rst == R_WAIT && rom_ack && cache_rows)
+                row_cache_payload[row_cache_replace] <= {rom_fifth, rom_q};
+        end
+    end
+    // synthesis translate_off
+    always_ff @(posedge clk)
+        if (!reset && !line_start && st == S_RUN && rst == R_REQ && cache_rows)
+            assert($onehot0(row_cache_hits)) else $fatal(1,"Duplicate tile row cache key");
+    // synthesis translate_on
     logic [15:0] attr, code;         // R's copy; attr feeds the decode below
     logic  [3:0] npx_r;
     logic [31:0] rowdata_r;
@@ -375,9 +390,9 @@ module k056832_tilemap #(
     wire [10:0] y_register=regs[sy_i][10:0];
     wire [10:0] y_sum_n=sum_y3(y_register,y_adjust_n[10:0],{2'd0,line_a});
     wire [10:0] y_sum_f=sum_y4(y_register,y_adjust_f[10:0],~{2'd0,line_a},
-                              render_martial ? 11'd14 : 11'd2046);
+                              render_martial ? 11'd14 : render_maulers ? 11'd2 : 11'd2046);
     wire [10:0] y_sum=flip_y ? y_sum_f : y_sum_n;
-    wire [7:0] u_f=8'(sum_y3(y_register,y_adjust_f[10:0],(render_martial ? 11'd269 : 11'd253)-{2'd0,line_a}));
+    wire [7:0] u_f=8'(sum_y3(y_register,y_adjust_f[10:0],(render_martial ? 11'd269 : render_maulers ? 11'd257 : 11'd253)-{2'd0,line_a}));
     wire [10:0] vy0=flip_y ? {1'b0,y_sum[9:8],u_f} : y_sum;
 
     // pixels the group at fvx contributes: to the end of its tile, or of the line
@@ -493,17 +508,15 @@ module k056832_tilemap #(
                             if (render_violent && attr[1:0]!=2'd0) last_mix<=attr[1:0];
                             category_r <= render_violent ? attr[1:0] : render_mystic ? attr[3:2] : 2'd0;
                             rom_addr <= {code, 3'd0} + {16'd0, attr_fy};
-                            if((render_violent || render_metam || render_martial) && (|row_cache_hits)) begin
-                                rowdata_r<=row_cache_selected;fifth_r<=row_cache_selected_fifth;
+                            row_from_cache <= row_cache_hit;
+                            if (row_cache_hit) begin
                                 rom_req<=1'b0;rst<=R_HOLD;
                             end else begin rom_req<=1'b1;rst<=R_WAIT;end
                         end
                         R_WAIT: if (rom_ack) begin
-                            if(render_violent || render_metam || render_martial) begin
+                            if (cache_rows) begin
                                 row_cache_valid[row_cache_replace]<=1'b1;
                                 row_cache_tag[row_cache_replace]<=rom_addr;
-                                row_cache_data[row_cache_replace]<=rom_q;
-                                row_cache_fifth[row_cache_replace]<=rom_fifth;
                                 row_cache_replace<=row_cache_replace+3'd1;
                             end
                             rowdata_r <= rom_q; fifth_r <= rom_fifth; rom_req <= 1'b0; rst <= R_HOLD; end
@@ -513,7 +526,8 @@ module k056832_tilemap #(
 
                     // ---- E: the group's pixels into the line buffer
                     if (r_to_e) begin
-                        rowdata <= rowdata_r; fifth <= fifth_r; color <= color_r; flipx <= flipx_r; category_e <= category_r;
+                        {fifth, rowdata} <= row_from_cache ? row_cache_q : {fifth_r, rowdata_r};
+                        color <= color_r; flipx <= flipx_r; category_e <= category_r;
                         e_cnt <= npx_r; e_busy <= (npx_r != 4'd0);
                     end else if (e_busy) begin
                         case (cur_l)

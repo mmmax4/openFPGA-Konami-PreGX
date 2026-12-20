@@ -1,0 +1,58 @@
+{
+  "docs/images/pocket-0.6/monster-maulers-title.png": {
+    "source_capture": "20261220_033251.png",
+    "source_sha256": "4491169e357b69a7d9a7ff7dc15931ebf63e1f06247bda260cc30904c03e1283",
+    "png_sha256": "d5cbd20dcfe7395bf777be8c7589e7829535f617db7527555499f43144422c3c",
+    "rgb_sha256": "d3f40cf16333950838f0eb03c6e74a4c311e74c641cf83d89c8051d5666832f7"
+  },
+  "docs/images/pocket-0.6/intro-villains.png": {
+    "source_capture": "20261220_033502.png",
+    "source_sha256": "ee03c6fc4e528344058865633c3dc90e2b2bd2d973e80c131f1e09192caea518",
+    "png_sha256": "d7dea1b5ee6884e0897931422d515920309c2dff683748e1255d974040486671",
+    "rgb_sha256": "86b1231eb0f409a39eb78eef5121c2a43267c9ec8baf7f25d6d716397acc2806"
+  },
+  "docs/images/pocket-0.6/red-dragon-boss-bar.png": {
+    "source_capture": "20261220_034321.png",
+    "source_sha256": "c9006a6853705b7f44901c17676706459481ebe2fb5add617ab9f52613041c45",
+    "png_sha256": "a5e7ad75a2c4dba20a0a0e87fb1f7473a194fa5622cf2f14aacaec74b514de7f",
+    "rgb_sha256": "e5e9b3372d7f417df5fac6f7a531f5291b08d640abf54d669d7711d0a3704c80"
+  },
+  "docs/images/pocket-0.6/red-dragon-demo.png": {
+    "source_capture": "20261220_034327.png",
+    "source_sha256": "fb9c584f9fb91a370447577b78e4b93d13cbb582005e85390ae4664e84393193",
+    "png_sha256": "de3653dbca9e89a49004ea005f6e57b31c026877a8779a1683566185136535ad",
+    "rgb_sha256": "26d20a49a2669d692d1048dce4475947312eb329fa4c3b453c4fa4b96e445231"
+  },
+  "docs/images/pocket-0.6/red-dragon-gameplay.png": {
+    "source_capture": "20261220_130004.png",
+    "source_sha256": "6832098c5eb22e7ce8e189d8dd5b6a952ff36c9d79d2c7c5da393c362a6b2d68",
+    "png_sha256": "fc733234fb532ea9f66e2feb0679a33dcdb3cd90eb2fc4bc35414a05cb96fa8e",
+    "rgb_sha256": "7b8b8fa3ac9511c407c4553bac7fbbc38f39af3e10a8bd4ae8469e71ef563dd1"
+  },
+  "docs/images/pocket-0.6/white-dragon-demo.png": {
+    "source_capture": "20261220_130020.png",
+    "source_sha256": "278cfe04798fd4274f774d26cd372896fd74bcce2916924893e8b72d804d2fcf",
+    "png_sha256": "d776567193b34c98fe61b22e69c74ef40a42ccf836c557b933ab51175fe22381",
+    "rgb_sha256": "76acfb8d5666bc5bcb373474349c837611daf3ab81827313ff19cf73732e21a0"
+  },
+  "docs/images/pocket-0.6/briny-stage-clear.png": {
+    "source_capture": "20261220_130420.png",
+    "source_sha256": "f62ea6e716474ab12baf66efab25f9659a6074944cf1bf0c8d0e27f651c4e8e9",
+    "png_sha256": "07666cfd545cf5474fd82bc13b070425493589299ae413d88acdefa6ab2fe30a",
+    "rgb_sha256": "6907b62145fdc487abd891f26809679b6242004ea0f29f061b09edc989e9e75d"
+  },
+  "docs/images/pocket-0.6/villains-portraits.png": {
+    "source_capture": "20261220_131158.png",
+    "source_sha256": "96a16639035ced2c56e2ffc91017b94388765454d8fe5c41646d98f56cf82dbb",
+    "png_sha256": "be5c584656fbbebc260ef2f6d0dc12f2bbe7a1e6ce26e639718789b4db38a3a2",
+    "rgb_sha256": "4c54e79353523e3f4530f1b1aa6095ce9e120fbc6eb5451f620917ede3ba3e18"
+  },
+  "docs/images/pocket-0.6/briny-stage-clear-m6p02a.png": {
+    "source_capture": "20261218_013035.png",
+    "source_candidate": "0.6.0-m6p02a",
+    "fit": "m6-fit10",
+    "source_sha256": "03ec81d8613e2ac3801214bfabb73f80556428fa1ccd748165f3f908e8e15c83",
+    "png_sha256": "94a1c8c4a0400a6bf09e2eaa1c553ef58226e39cce96fbe65fe85b7d624aeee8",
+    "rgb_sha256": "b71e3619fcb79d2bf0bdfcdd344b373d9982714f6f4a154152ab432af390eba9"
+  }
+}

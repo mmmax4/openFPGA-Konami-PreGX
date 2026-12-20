@@ -37,7 +37,7 @@ module gaia_video #(
     input  logic        reset,
     input  logic        violent,
     input logic metam,
-    input logic martial,
+    input logic martial, maulers,
     input  logic        mystic,         // stable through video reset/run
     output logic        scanline_start, // all native lines, for board IRQ2/4
     input  logic        cen_pix,        // 8 MHz
@@ -64,16 +64,17 @@ module gaia_video #(
     output logic        vblank,
     output logic        vblank_rise     // one clk pulse at the start of vblank
 );
-    wire [8:0] hlast = (mystic || metam) ? 9'd383 : 9'(HTOTAL-1);
-    wire [8:0] xfirst = martial ? 9'd32 : (mystic || metam) ? 9'd24 : 9'(VIS_X0);
-    wire [8:0] xend = martial ? 9'd416 : violent ? 9'd424 : (mystic || metam) ? 9'd312 : 9'(VIS_X0+VIS_W);
+    wire compact = mystic || metam || maulers;
+    wire [8:0] hlast = compact ? 9'd383 : 9'(HTOTAL-1);
+    wire [8:0] xfirst = martial ? 9'd32 : compact ? 9'd24 : 9'(VIS_X0);
+    wire [8:0] xend = martial ? 9'd416 : violent ? 9'd424 : compact ? 9'd312 : 9'(VIS_X0+VIS_W);
     // Mystic porches follow the pinned MAME raw timing proposal. Physical
     // sync/clock/DDR and Analogizer CRT remain separately qualified.
-    wire [8:0] hsfirst = violent ? 9'd446 : (mystic || metam) ? 9'd328 : 9'(HS_START);
-    wire [8:0] hsend = violent ? 9'd494 : (mystic || metam) ? 9'd360 : 9'(HS_START+HS_LEN);
-    wire [8:0] vsfirst = violent ? 9'd257 : (mystic || metam) ? 9'd256 : 9'(VS_START);
-    wire [8:0] vsend = (mystic || metam) ? 9'd264 : 9'(VS_START+VS_LEN);
-    wire[8:0]yfirst=martial ? 9'd23 : metam ? 9'd17 : 9'(VIS_Y0);
+    wire [8:0] hsfirst = violent ? 9'd446 : maulers ? 9'd336 : compact ? 9'd328 : 9'(HS_START);
+    wire [8:0] hsend = violent ? 9'd494 : maulers ? 9'd368 : compact ? 9'd360 : 9'(HS_START+HS_LEN);
+    wire [8:0] vsfirst = violent ? 9'd257 : compact ? 9'd256 : 9'(VS_START);
+    wire [8:0] vsend = compact ? 9'd264 : 9'(VS_START+VS_LEN);
+    wire[8:0]yfirst=martial ? 9'd23 : (metam || maulers) ? 9'd17 : 9'(VIS_Y0);
     wire[8:0]yend=yfirst+9'(VIS_H);
     logic in_active_x, in_active_y;
     assign in_active_x = (hcount >= xfirst) && (hcount < xend);
@@ -117,7 +118,8 @@ module gaia_video #(
                     overrun <= |renderers_busy;     // one pulse per overrunning line
                     overrun_src <= renderers_busy;
                 end
-                if (!(REGISTERED_FAMILY ? family_registered : (mystic||violent||metam||martial)) && vcount == 9'(VIS_Y0 - 6)) prestart <= 1'b1;
+                if (!(REGISTERED_FAMILY ? family_registered : (mystic||violent||metam||martial)) &&
+                    vcount == (maulers ? 9'd11 : 9'(VIS_Y0-6))) prestart <= 1'b1;
             end
 
             // scan-out address for this pixel
@@ -127,7 +129,7 @@ module gaia_video #(
             // timing outputs, delayed one pixel to line up with rgb
             de_r <= in_active_x && in_active_y;
             hs_r <= (hcount >= hsfirst) && (hcount < hsend);
-            vs_r <= violent ? ((vcount>=9'd257) || vcount<9'd1) : (vcount >= vsfirst) && (vcount < vsend);
+            vs_r <= (violent || maulers) ? ((vcount>=9'd257) || vcount<9'd1) : (vcount >= vsfirst) && (vcount < vsend);
             hb_r <= !in_active_x;
             vb_r <= !in_active_y;
             de <= de_r; hsync <= hs_r; vsync <= vs_r; hblank <= hb_r; vblank <= vb_r;

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.0 — 2026-12-20
+
+- Add Monster Maulers (ver EAA) with its original ROM builder, independent save
+  and game preset.
+- Correct the Monster Maulers palette and ROZ fetch behavior and improve sprite
+  throughput in the Red Dragon demo. Red Dragon and the Golem scene were tested on Pocket.
+- Offer Fill screen for horizontal games and keep all seven Pocket Interact menus within the tested size.
+- Accept valid Violent Storm and Metamorphic Force ROM ZIPs with additional entries
+  or nested chip files. Document the core-specific ROM directory.
+- Restore the original six-game banner and add lossless Pocket screenshots.
+
 ## 0.5.0
 
 - Add the original EAB revision of Martial Champion with independent settings and saves.

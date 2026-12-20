@@ -4,6 +4,8 @@ Independent of the builder's region construction: uses direct inverse lane
 slices, frozen original CRC/SHA1 declarations and byte comparisons to the ZIP.
 """
 import argparse, hashlib, json, re, zipfile, zlib
+
+from rom_zip_members import index_members, qualified_member
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 EXPECTED='07cdcf2f1b23c16ef1e440e59331974e406be9847204e4e3ad1107a625b7088c'
@@ -34,9 +36,9 @@ def verify(image, rom_zip, driver):
     assert len(declarations)==12 and set(originals)=={e[0] for e in declarations}
     checks=[]
     with zipfile.ZipFile(rom_zip) as z:
-        assert len(z.namelist())==12 and set(z.namelist())==set(originals)
+        members = index_members(z)
         for name,size,crc,s1 in declarations:
-            recovered=originals[name]; original=z.read(name)
+            recovered=originals[name]; original=qualified_member(z, members, name, int(size, 16), crc, s1)
             assert len(recovered)==int(size,16) and recovered==original,name
             assert f'{zlib.crc32(recovered):08x}'==crc and hashlib.sha1(recovered).hexdigest()==s1,name
             checks.append({'name':name,'bytes':len(recovered),'sha256':hashlib.sha256(recovered).hexdigest(),'original_bytes_equal':True})

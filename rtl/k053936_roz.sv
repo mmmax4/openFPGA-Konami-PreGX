@@ -6,8 +6,8 @@
 // RAM, three bytes per tile; the characters are in gfx3. See docs/hardware.md
 // section 5, and tools/render_model.py for the reference semantics.
 //
-// Only "simple" mode is implemented (ctrl[7] bit 6 clear), which is all the
-// frozen-state corpus uses; "super" (per-line) mode raises `unsupported`.
+// Monster Maulers also uses "super" mode, with an affine transform from
+// line RAM and 8bpp characters stored two half-tile bursts per tile.
 //
 // Memory strategy. A raster line walks a straight path across the plane; at
 // this game's transforms (zoom 0.5-2.7, any angle: the character-select water
@@ -46,6 +46,7 @@ module k053936_roz #(
 ) (
     input  logic        clk,
     input  logic        reset,
+    input  logic        maulers,
 
     // Pacing from gaia_video. prestart pulses a few raster lines before the
     // visible area and begins the frame's rendering; line_start pulses at the
@@ -61,6 +62,10 @@ module k053936_roz #(
     output logic  [3:0] lead,           // lines rendered beyond the one due, saturating (benches)
 
     input  logic [15:0] ctrl [16],      // 0x460000 control block (only 0-7 used)
+    output logic        line_ram_req,
+    output logic [10:0] line_ram_addr,
+    input  logic        line_ram_ack,
+    input  logic [15:0] line_ram_data,
     input  logic [15:0] clip [2],       // 0x484000 clip window
     input  logic        roz_enable,     // 0x6c0000 bit 8
     // K055555 SUB1 palette base. Only the low nibble reaches the colour --
@@ -118,14 +123,23 @@ module k053936_roz #(
     endfunction
     logic [11:0] rd, rd_base, wa;
     assign pix    = rd;
-    assign opaque = |rd[3:0];
+    assign opaque = maulers ? |rd[7:0] : |rd[3:0];
 
     // ------------------------------------------------------- frame pacing
     logic signed [9:0] disp;            // the line the display shows now (-1 before the first)
     logic        [8:0] need, rline;     // the line due at the next pulse; the next line to render
     logic [9:0] rline_due;
     logic              need_v;
-    wire signed  [9:0] disp_new = $signed({1'b0, line}) - $signed(10'(VIS_Y0 + 1));
+    wire [9:0] origin = maulers ? 10'd17 : 10'(VIS_Y0);
+    wire signed [9:0] disp_new = $signed({1'b0,line}) - $signed(origin) - 10'sd1;
+    // Only the low three bits are used to select the display bank. The
+    // Maulers display phase adds one line to disp_new.
+    wire [2:0] display_bank = line[2:0] - (maulers ? 3'd1 : 3'(VIS_Y0 + 1));
+    // The raster supplies a new bank before the first active pixel after
+    // reset. The display address can follow that pulse independently of
+    // the renderer reset and the look-ahead state machine.
+    always_ff @(posedge clk)
+        if (line_start) rd_base <= bank_base(display_bank);
     // Maintain rline+origin+1 at the SAME transitions as rline. Cancellation
     // no longer crosses an add and compare before every renderer enable.
     // Ten bits retain the upper carry; no input/control cycle is delayed.
@@ -133,7 +147,7 @@ module k053936_roz #(
     wire               abandon  = prestart || behind;
     // synthesis translate_off
     always_ff @(posedge clk)
-        if(!reset && rline_due !== ({1'b0,rline}+10'(VIS_Y0+1)))
+        if(!reset && rline_due !== ({1'b0,rline}+origin+10'd1))
             $fatal(1,"ROZ paired line threshold lost its source cycle");
     // synthesis translate_on
     assign busy = need_v && (need < 9'(VIS_H)) && (rline <= need);
@@ -166,7 +180,7 @@ module k053936_roz #(
     logic [12:0] srcx, srcy;
     wire  [17:0] ti_now = {cy[28:20], cx[28:20]};     // {row, column} of the tile on the plane
 
-    logic [2:0] replace_tree[32];
+    (* ramstyle = "MLAB, no_rw_check" *) logic [2:0] replace_tree[32];
     logic [6:0] fill_ent, victim_pending;
     logic [15:0]     tmem_rd;
     wire   [4:0]    attr_rd;
@@ -194,13 +208,15 @@ module k053936_roz #(
 
     typedef enum logic [3:0] {
         R_IDLE, R_SETUP, R_SETUP2, R_PIX, R_LOOK, R_CHK,
-        R_M1W, R_M2, R_M2W, R_M3, R_M3W, R_FILL, R_FILLW
+        R_M1W, R_M2, R_M2W, R_M3, R_M3W, R_FILL, R_FILLW,
+        R_LINE_ADDR, R_LINE_READ, R_LINE_ORIGIN
     } state_t;
     state_t st;
 
     wire [18:0] tag_q[4];
     logic [4:0] lookup_set;
     logic [12:0] lookup_tag;
+    logic lookup_half;
     // Clear both metadata banks in parallel after reset. Pending prestart is
     // retained by rline; R_IDLE waits only64clocks before rendering can start.
     // This fits within the real video consumer's prestart/first-line interval.
@@ -224,7 +240,8 @@ module k053936_roz #(
         wire [5:0] tag_a=tag_clearing ? (reset ? 6'd0 : tag_clear_at[5:0]) :
                          write_bank ? tag_write_ent[5:0] : {1'b0,cache_set(ti_now)};
         wire [5:0] tag_b={1'b1,cache_set(ti_now)};
-        wire [18:0] write_data=!tag_clearing && tag_write_slot ? {1'b1,d2[7],nib_now,ti[17:5]} : 19'd0;
+        wire [4:0] metadata = maulers ? {d2[6],srcx[3],3'd0} : {d2[7],nib_now};
+        wire [18:0] write_data=!tag_clearing && tag_write_slot ? {1'b1,metadata,ti[17:5]} : 19'd0;
         // Use the supported physical macro directly. Both read addresses
         // are captured on clock0; unregistered macro outputs give exactly
         // one read clock, matching the renderer pipeline. Collision outputs
@@ -237,33 +254,35 @@ module k053936_roz #(
     always_ff @(posedge clk) begin
         lookup_set<=cache_set(ti_now);
         lookup_tag<=ti_now[17:5];
+        lookup_half<=cx[19];
     end
     wire [3:0] tag_hit;
     genvar tw;
     generate
     for(tw=0;tw<4;tw=tw+1) begin: tag_compare
-        assign tag_hit[tw]=tag_ready && tag_q[tw][18] && tag_q[tw][12:0]==lookup_tag;
+        assign tag_hit[tw]=tag_ready && tag_q[tw][18] && tag_q[tw][12:0]==lookup_tag &&
+            (!maulers || tag_q[tw][16]==lookup_half);
     end
     endgenerate
     wire [1:0] hit_way=tag_hit[0] ? 2'd0 : tag_hit[1] ? 2'd1 : tag_hit[2] ? 2'd2 : 2'd3;
     wire [6:0] ent_now={hit_way,lookup_set};
     assign attr_rd=tag_q[hit_way][17:13];
     wire [4:0] fill_set=cache_set(ti);
-    // The set and its replacement tree are stable throughout all three
-    // map reads on a miss. Prepare this read before selecting the victim;
-    // srcx/srcy no longer cross the 32-entry mux and the victim decoder.
-    logic [2:0] victim_tree;
-    always_ff @(posedge clk) victim_tree <= replace_tree[fill_set];
+    logic [2:0] lookup_tree;
     wire [1:0] victim_way=!tag_q[0][18] ? 2'd0 :
                           !tag_q[1][18] ? 2'd1 :
                           !tag_q[2][18] ? 2'd2 :
                           !tag_q[3][18] ? 2'd3 :
-                          {victim_tree[2],victim_tree[2] ? victim_tree[1] : victim_tree[0]};
+                          {lookup_tree[2],lookup_tree[2] ? lookup_tree[1] : lookup_tree[0]};
 
+    logic fill_flip;
     assign cache_we=blk_wr;
-    assign cache_wa={fill_ent,blk_idx};
+    // Maulers ROM bursts are column-major. Reverse columns at fill time
+    // so the tag's attribute stays out of the hit-to-data-RAM path.
+    assign cache_wa={fill_ent,blk_idx[5:3] ^ {3{fill_flip}},blk_idx[2:0]};
     assign cache_wdata=blk_data;
-    assign cache_ra={ent_now,srcx[3:2],srcy[3:0]};
+    wire [5:0] cache_pixel = maulers ? {srcx[2:0],srcy[3:1]} : {srcx[3:2],srcy[3:0]};
+    assign cache_ra={ent_now,cache_pixel};
     // Keep the bank-selection mux separate from nibble/opacity and the shared
     // line-RAM input mux. Commit a completed pixel one clock later while the
     // unchanged three-clock renderer starts the next pixel. Capture every
@@ -274,17 +293,20 @@ module k053936_roz #(
     logic [7:0] line_colour;
     logic [11:0] line_address;
     always_ff @(posedge clk) begin
-        line_pending<=!reset && !abandon && st==R_CHK && !(roz_enable && !hit);
+        line_pending<=!reset && !abandon && st==R_CHK && !pixel_needs_fill;
         line_word<=tmem_rd;
         line_select<=pix_sel;
         line_colour<=colour;
-        line_visible<=roz_enable && !clipped;
+        line_visible<=sample_enable && !clipped;
         line_address<=wa;
     end
     assign line_we=!reset && !abandon && line_pending;
     assign line_wa=line_address;
     assign line_ra=rd_base+12'(px);
-    assign line_wdata=(line_visible && |pen) ? {line_colour,pen} : 12'd0;
+    wire [7:0] pen8 = line_select[0] ? line_word[7:0] : line_word[15:8];
+    assign line_wdata=maulers ?
+        ((line_visible && |pen8) ? {1'b0,line_colour[2:0],pen8} : 12'd0) :
+        ((line_visible && |pen) ? {line_colour,pen} : 12'd0);
     generate
     if(EXTERNAL_RAM) begin: shared_storage
         assign tmem_rd=cache_q;
@@ -303,29 +325,70 @@ module k053936_roz #(
     // ------------------------------------------------------------------ FSM
     logic [LB_AW-1:0] cur_x;
     logic        hit, clipped;
+    logic  [1:0] touched_way;
     logic  [1:0] pix_sel;
     logic [31:0] pyx, pyy;
+    logic super_line;
+    logic [15:0] super_x0, super_y0;
+    logic [31:0] super_dx, super_dy;
+    logic [1:0] line_word_addr;
+    wire [8:0] line_index = rline + 9'd16;
+    assign line_ram_req = !reset && !abandon && st == R_LINE_ADDR;
+    assign line_ram_addr = {line_index,line_word_addr};
+    wire sample_enable = roz_enable && (!maulers || rline != 9'd0);
+    // The source clip is already registered at R_LOOK. Clipped Maulers
+    // pixels still write a transparent entry, without a map or ROM request.
+    wire pixel_needs_fill = sample_enable && !hit && !(maulers && clipped);
+    wire [1:0] maulers_code_top = (&d2[4:3]) ? 2'd0 : d2[4:3];
+    wire [12:0] maulers_code = {maulers_code_top,d2[2:0],d3};
 
     wire [3:0] pen = (line_select == 2'd0) ? line_word[15:12] : (line_select == 2'd1) ? line_word[11:8]
                    : (line_select == 2'd2) ? line_word[7:4]   : line_word[3:0];
     // palbase occupies bits 7:4 and the attribute's bit 7 adds bit 4; they
     // never collide for this game's base
-    wire [7:0] colour = {palbase[3:0], 4'd0} | {3'd0, attr_rd[4], 4'd0} | {4'd0, attr_rd[3:0]};
+    wire [7:0] colour = maulers ? {5'd0,palbase[2:0]} :
+        ({palbase[3:0], 4'd0} | {3'd0, attr_rd[4], 4'd0} | {4'd0, attr_rd[3:0]});
+
+    // The metadata and replacement RAMs read the same set. A hit advances
+    // cx/cy only after the touch, and a miss holds them through its fill.
+    // The next R_PIX reissues the read after the write edge, so a same-clock
+    // read/write result is never consumed. Use the existing tag-clear
+    // interval to initialise the replacement RAM with one write port.
+    wire touch_hit = st == R_CHK && hit && !(maulers && clipped);
+    wire touch_fill = st == R_FILLW && blk_ack && !abandon;
+    wire clear_tree = !reset && !tag_ready && !tag_clear_at[5];
+    wire [4:0] tree_write_set = clear_tree ? tag_clear_at[4:0] :
+        touch_fill ? fill_ent[4:0] : lookup_set;
+    wire [1:0] tree_write_way = touch_fill ? fill_ent[6:5] : touched_way;
+    wire [2:0] tree_write_data = clear_tree ? 3'd0 : touch_way(lookup_tree, tree_write_way);
+    always_ff @(posedge clk) begin
+        lookup_tree <= replace_tree[cache_set(ti_now)];
+        if (clear_tree || (!reset && tag_ready && (touch_hit || touch_fill)))
+            replace_tree[tree_write_set] <= tree_write_data;
+    end
+
+    always_ff @(posedge clk) begin
+        if (st == R_SETUP) begin
+            // Dedicated multiply registers allow the DSP to capture the
+            // result directly, ahead of the visible-origin addition.
+            pyx <= $unsigned(incyx) * {23'd0, rline};
+            pyy <= $unsigned(incyy) * {23'd0, rline};
+        end
+    end
 
     always_ff @(posedge clk) begin
         if (reset) begin
             st <= R_IDLE; map_req <= 1'b0; blk_req <= 1'b0; unsupported <= 1'b0;
-            for(int rs=0;rs<32;rs++) replace_tree[rs]<='0;
-            rline <= 9'(VIS_H); need <= '0; need_v <= 1'b0; disp <= -10'sd1; rd_base <= '0;
-            rline_due <= 10'(VIS_H+VIS_Y0+1);
+            rline <= 9'(VIS_H); need <= '0; need_v <= 1'b0; disp <= -10'sd1;
+            rline_due <= 10'(VIS_H)+origin+10'd1;
         end else begin
             if (prestart) begin
-                rline <= '0; rline_due <= 10'(VIS_Y0+1); disp <= -10'sd1; need_v <= 1'b0;
+                rline <= '0; rline_due <= origin+10'd1; disp <= -10'sd1; need_v <= 1'b0;
             end else if (line_start) begin
-                need <= line - 9'(VIS_Y0); need_v <= 1'b1;
-                disp <= disp_new; rd_base <= bank_base(disp_new[2:0]);
+                need <= line - origin[8:0]; need_v <= 1'b1;
+                disp <= disp_new;
                 if (behind) begin
-                    rline <= line - 9'(VIS_Y0);
+                    rline <= line - origin[8:0];
                     rline_due <= {1'b0,line} + 10'd1;
                 end
             end
@@ -336,23 +399,41 @@ module k053936_roz #(
                 R_IDLE: begin
                     if (tag_ready && rline < 9'(VIS_H) && $signed({1'b0, rline}) <= disp + 10'(NBANK - 1)) begin
                         st <= R_SETUP;
-                        if (ctrl[7][6]) unsupported <= 1'b1;    // "super" mode
+                        if (!maulers && ctrl[7][6]) unsupported <= 1'b1;
                     end
                 end
 
                 R_SETUP: begin
                     cur_x <= '0;
                     wa    <= bank_base(rline[2:0]);
-                    // startx/starty already fold in the visible-area origin, so
-                    // the per-line advance counts visible lines, not raster ones;
-                    // the multiply and the add are two cycles (one path was -6.6 ns)
-                    pyx <= $unsigned(incyx) * {23'd0, rline};
-                    pyy <= $unsigned(incyy) * {23'd0, rline};
-                    st <= R_SETUP2;
+                    super_line <= maulers && ctrl[7][6];
+                    line_word_addr <= 2'd0;
+                    st <= maulers && ctrl[7][6] ? R_LINE_ADDR : R_SETUP2;
                 end
                 R_SETUP2: begin
                     cx <= startx + pyx;
                     cy <= starty + pyy;
+                    st <= R_PIX;
+                end
+                R_LINE_ADDR: st <= R_LINE_READ;
+                R_LINE_READ: begin
+                    st <= R_LINE_ADDR;
+                    if (line_ram_ack) begin
+                        line_word_addr <= line_word_addr + 2'd1;
+                        case (line_word_addr)
+                            2'd0: super_x0 <= line_ram_data + ctrl[0];
+                            2'd1: super_y0 <= line_ram_data + ctrl[1];
+                            2'd2: super_dx <= sx16(line_ram_data) <<< (ctrl[6][15] ? 13 : 5);
+                            2'd3: begin
+                                super_dy <= sx16(line_ram_data) <<< (ctrl[6][7] ? 13 : 5);
+                                st <= R_LINE_ORIGIN;
+                            end
+                        endcase
+                    end
+                end
+                R_LINE_ORIGIN: begin
+                    cx <= (sx16(super_x0) <<< 13) + (super_dx << 5); // visible X24, chip origin -8
+                    cy <= (sx16(super_y0) <<< 13) + (super_dy << 5);
                     st <= R_PIX;
                 end
 
@@ -366,25 +447,25 @@ module k053936_roz #(
                 end
                 R_LOOK: begin
                     hit     <= |tag_hit;
-                    if (|tag_hit) replace_tree[lookup_set] <= touch_way(replace_tree[lookup_set],hit_way);
+                    touched_way <= hit_way;
                     clipped <= clip_en & ((srcx < minx) | (srcx > maxx)
                                         | (srcy < miny) | (srcy > maxy));
-                    pix_sel <= srcx[1:0];
+                    pix_sel <= maulers ? {1'b0,srcy[0]} : srcx[1:0];
                     st <= R_CHK;
                 end
                 R_CHK: begin
-                    if (roz_enable && !hit) begin
+                    if (pixel_needs_fill) begin
                         // colour nibbles are packed two tiles per byte
-                        map_addr <= {3'd0, ti[17:1]};
+                        map_addr <= maulers ? {1'b0,ti,1'b0} : {3'd0,ti[17:1]};
                         map_req  <= 1'b1;
                         st <= R_M1W;
                     end else begin
                         wa <= wa + 12'd1;
-                        cx <= cx + $unsigned(incxx);
-                        cy <= cy + $unsigned(incxy);
-                        if (cur_x == VIS_W[LB_AW-1:0] - 1) begin
+                        cx <= cx + (super_line ? super_dx : $unsigned(incxx));
+                        cy <= cy + (super_line ? super_dy : $unsigned(incxy));
+                        if (cur_x == (maulers ? LB_AW'(287) : VIS_W[LB_AW-1:0] - 1)) begin
                             st <= R_IDLE; rline <= rline + 9'd1;
-                            rline_due <= rline==9'h1ff ? 10'(VIS_Y0+1) : rline_due+10'd1;
+                            rline_due <= rline==9'h1ff ? origin+10'd1 : rline_due+10'd1;
                         end else begin
                             cur_x <= cur_x + 1'd1;
                             st <= R_PIX;
@@ -397,7 +478,11 @@ module k053936_roz #(
                 R_M1W: if (map_ack) begin
                     d1 <= map_addr[0] ? map_q[7:0] : map_q[15:8];
                     map_req <= 1'b0;
-                    st <= R_M2;
+                    if (maulers) begin
+                        d2 <= map_q[15:8]; d3 <= map_q[7:0];
+                        victim_pending <= {victim_way,fill_set};
+                        st <= R_FILL;
+                    end else st <= R_M2;
                 end
                 R_M2: begin
                     map_addr <= 20'h20000 + {2'd0, ti};
@@ -427,13 +512,13 @@ module k053936_roz #(
                 end
                 R_FILL: begin
                     fill_ent <= victim_pending;
-                    blk_addr <= {2'd0, d2[5:0], d3};
+                    fill_flip <= maulers && d2[6];
+                    blk_addr <= maulers ? {2'd0,maulers_code,srcx[3]^d2[6]} : {2'd0,d2[5:0],d3};
                     blk_req  <= 1'b1;
                     st <= R_FILLW;
                 end
                 R_FILLW: if (blk_ack) begin
                     blk_req <= 1'b0;
-                    replace_tree[fill_ent[4:0]] <= touch_way(replace_tree[fill_ent[4:0]],fill_ent[6:5]);
                     st <= R_PIX;                       // now a hit
                 end
                 default: st <= R_IDLE;
@@ -456,11 +541,12 @@ module k053936_roz #(
         sx0 <= sx16(ctrl[0]) <<< 8;
         sy0 <= sx16(ctrl[1]) <<< 8;
         // stage 2: the layer offsets and the 16.16 increments
-        sx <= sx0 - OFFS_Y * iyx - OFFS_X * ixx;
-        sy <= sy0 - OFFS_Y * iyy - OFFS_X * ixy;
+        sx <= maulers ? sx0 : sx0 - OFFS_Y * iyx - OFFS_X * ixx;
+        sy <= maulers ? sy0 : sy0 - OFFS_Y * iyy - OFFS_X * ixy;
         incxx <= ixx <<< 5; incxy <= ixy <<< 5;
         incyx <= iyx <<< 5; incyy <= iyy <<< 5;
-        pxx <= $unsigned(ixx <<< 5) * VIS_X0; pxy <= $unsigned(ixy <<< 5) * VIS_X0;
+        pxx <= maulers ? $unsigned(ixx <<< 10) : $unsigned(ixx <<< 5) * VIS_X0;
+        pxy <= maulers ? $unsigned(ixy <<< 10) : $unsigned(ixy <<< 5) * VIS_X0;
         // stage 3: the visible-area origin folded in
         startx <= $unsigned(sx <<< 5) + pxx + $unsigned(incyx) * VIS_Y0;
         starty <= $unsigned(sy <<< 5) + pxy + $unsigned(incyy) * VIS_Y0;

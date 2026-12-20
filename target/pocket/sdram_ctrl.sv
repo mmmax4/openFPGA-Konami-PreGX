@@ -58,6 +58,7 @@ module sdram_ctrl #(
     // burst client
     input  logic [24:1] b_addr,       // first word
     input  logic  [9:0] b_len,        // number of words, 1..512
+    input  logic        b_dense,      // opt in to consecutive BL1 READ commands
     input  logic        b_req,        // level; hold until b_done
     input  logic        b_abort,      // level: end the burst as soon as possible; b_done then
                                       // follows, the words delivered so far being all there are
@@ -150,6 +151,7 @@ module sdram_ctrl #(
     logic        b_yield;        // after a chunk, let one random client in
     logic        b_accepted;     // b_req latched; cleared when it drops
     logic        b_aborted;      // this burst was cut short (b_done even if nothing was issued)
+    logic        b_dense_read;
     logic        b_is_we;        // this burst is a write
     logic  [2:0] b_gap;
     assign b_widx = b_issued;
@@ -359,7 +361,7 @@ module sdram_ctrl #(
                     b_issued <= b_issued + 10'd1;
                     b_remain <= b_remain - 10'd1;
                     b_chunk  <= b_chunk + 6'd1;
-                    b_gap    <= burst_slow ? 3'd4 : 3'd1;
+                    b_gap    <= burst_slow ? 3'd4 : b_dense_read ? 3'd0 : 3'd1;
                     // stop at: end of burst, end of chunk, end of SDRAM row
                     if (b_remain == 10'd1 || b_chunk == 6'(BURST_CHUNK - 10'd1) || b_next[9:1] == 9'h1ff) begin
                         state  <= S_BEND;
@@ -389,6 +391,7 @@ module sdram_ctrl #(
         if (b_req && !b_active && !b_done && !b_accepted) begin
             b_active <= 1'b1; b_accepted <= 1'b1;
             b_is_we  <= b_we;
+            b_dense_read <= b_dense && !b_we;
             b_next   <= b_addr;
             b_remain <= b_len;
             b_issued <= '0;

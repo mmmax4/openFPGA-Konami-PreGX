@@ -84,6 +84,7 @@ set_global_assignment -name CDF_FILE gaia_pocket.cdf
 
 # ==============================================================================
 # Core RTL Assignments
+set_global_assignment -name VERILOG_MACRO "PREGX_SPRITE_TAG_MLAB=1"
 # ==============================================================================
 set_global_assignment -name QIP_FILE ../rtl/index.qip
 

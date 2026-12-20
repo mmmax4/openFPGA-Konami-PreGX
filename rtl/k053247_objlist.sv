@@ -28,7 +28,7 @@ module k053247_objlist #(
     input  logic        reset,
     input  logic        violent,
     input logic metam,
-    input logic martial,
+    input logic martial, maulers,
     input logic martial_internal_priority,
     input logic[7:0] martial_priority,
     input  logic        mystic,        // stable profile through list build/use
@@ -207,7 +207,7 @@ module k053247_objlist #(
     end
     assign yr_geometry_key={built_yr_valid && !busy,built_yr_key};
     always_ff @(posedge clk) yr_q <= yr[yr_addr];
-    wire signed [17:0] DYS = martial ? -18'sd7 : metam ? -18'sd24 : violent ? -18'sd23 : mystic ? -18'sd24 : 18'(DY);
+    wire signed [17:0] DYS = martial ? -18'sd7 : maulers ? -18'sd22 : metam ? -18'sd24 : violent ? -18'sd23 : mystic ? -18'sd24 : 18'(DY);
     wire  [3:0] szc = w0[11:8];
     wire  [3:0] height = 4'd1 << szc[3:2];
     wire  [4:0] ghsh = 5'd13 - {3'd0, szc[3:2]};
@@ -246,7 +246,7 @@ module k053247_objlist #(
     // ---- object formation for the current entry --------------------------
     wire        active   = w0[15];
     wire  [7:0] zcode_raw = w0[7:0];
-    wire  [7:0] zcode    = opset[4] ? (8'hff - zcode_raw) : zcode_raw;
+    wire  [7:0] zcode    = maulers ? 8'd0 : opset[4] ? (8'hff - zcode_raw) : zcode_raw;
     wire  [7:0] pri      = martial ? (martial_internal_priority ? martial_priority : {w6[7:4],4'd0}) : (violent || metam) ? {2'd0,w6[7:5],3'd0} : {w6[7:5], 5'd0};
     wire fullshadow=martial && w6[9:0]==10'h11f;
     wire  [1:0] shadow_r = w6[11:10];
@@ -256,7 +256,7 @@ module k053247_objlist #(
     wire  [1:0] shadow_idx    = shadow_demote ? (shadow_r - 2'd1) : 2'd0;
     wire        has_shadow    = |shadow_r;
     wire        add_solid     = !fullshadow && (!has_shadow || shadow_demote);
-    wire        solid_blend   = (mystic || violent || metam || martial) && (w6[9:8] != 2'd0);
+    wire        solid_blend   = (mystic || violent || metam || martial || maulers) && (w6[9:8] != 2'd0);
     wire  [3:0] solid_mode    = {2'd0,solid_blend,has_shadow};
     wire        shadowon_sel  = shadowon[shadow_idx];
     wire        add_shadow    = fullshadow || (has_shadow && !((violent || metam) && shadow_r==2'd3) &&
@@ -294,7 +294,7 @@ module k053247_objlist #(
                     if (start) begin
                         busy <= 1'b1; nobj <= '0; ent <= 8'd255;
                         which <= 1'b0; overflow <= 1'b0;
-                        partition_enabled<=(mystic || violent || metam || martial) && stream_enable;
+                        partition_enabled<=(mystic || violent || metam || martial || maulers) && stream_enable;
                         shadow_conditions<=shdprisel;
                         intro_index<=6'd0;intro_match<=1'b1;intro_skip<=1'b0;
                         st <= INTRO_COMPAT && mystic && intro_postportrait ? O_INTRO_ADDR : O_B0;

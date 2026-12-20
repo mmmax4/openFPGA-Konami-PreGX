@@ -42,6 +42,9 @@ def place(region, coverage, payload, offset, method):
     assert recovered == payload, 'original ROM round trip failed'
 
 
+from rom_zip_members import index_members, qualified_member
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--rom-zip', type=Path, default=ROOT/'roms/viostorm.zip')
@@ -61,7 +64,8 @@ def main():
     current = previous = None
     archive_bytes = args.rom_zip.read_bytes()
     with zipfile.ZipFile(args.rom_zip) as archive:
-        required = set()
+
+        infos = index_members(archive)
         for raw in body.splitlines():
             line = raw.split('//', 1)[0].strip()
             if not line:
@@ -78,13 +82,12 @@ def main():
             if match:
                 method, name, offset, length, crc, s1 = match.groups()
                 assert method in LAYOUT and current is not None
-                payload = archive.read(name)
+                payload = qualified_member(archive, infos, name, int(length, 16), crc, s1)
                 assert len(payload) == int(length, 16)
                 assert f'{zlib.crc32(payload):08x}' == crc and hashlib.sha1(payload).hexdigest() == s1, name
                 place(regions[current], coverage[current], payload, int(offset, 16), method)
                 checks.append(dict(name=name, bytes=len(payload), crc32=crc, sha1=s1, sha256=sha(payload), status='pass', roundtrip=True))
                 parts.append(dict(region=current, file=name, offset=int(offset, 16), method=method))
-                required.add(name)
                 previous = payload, method
                 continue
             match = re.fullmatch(r'ROM_RELOAD\(\s*(0x[\da-f]+)\s*,\s*(0x[\da-f]+)\s*\)', line)
@@ -96,7 +99,6 @@ def main():
                 parts.append(dict(region=current, offset=offset, method='ROM_RELOAD'))
                 continue
             raise AssertionError(f'unparsed frozen declaration: {line}')
-        assert set(archive.namelist()) == required, 'unexpected archive members'
     assert {k: len(v) for k, v in regions.items()} == dict(maincpu=0x200000, soundcpu=0x40000, k056832=0x600000, k055673=0x800000, gfx3=0x40000, k054539=0x400000, eeprom=0x80)
     assert all(not any(d for d, loaded in zip(data, coverage[name]) if not loaded) for name, data in regions.items()), 'nonzero unloaded padding'
     rawtile = regions['k056832']
